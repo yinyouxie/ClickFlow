@@ -31,14 +31,15 @@ internal sealed partial class MainForm : Form
     private readonly System.Windows.Forms.Timer _uiTimer;
     private readonly ToolTip _toolTip = new();
     private readonly string? _initialFile;
+    private readonly string? _memoryWarning;
 
-    private MacroDocument _document = new();
+    private MacroDocument? _recording;
+    private MacroDocument? _unsavedRecording;
     private RecordingEntry? _selectedEntry;
     private CancellationTokenSource? _cts;
     private Task? _operationTask;
     private RunState _state = RunState.Idle;
     private AppMode _mode = AppMode.Macro;
-    private string _targetTitle = string.Empty;
     private StatusHud? _hud;
     private DateTime _toastUntil = DateTime.MinValue;
     private string? _toastText;
@@ -54,6 +55,8 @@ internal sealed partial class MainForm : Form
     private bool _minimizedForRun;
     private bool _loaded;
     private bool _closing;
+    private bool _closeAfterSave;
+    private long _settingsSaveAt;
     private Image? _backdrop;
 
     private bool _hotkeyRecord;
@@ -68,10 +71,11 @@ internal sealed partial class MainForm : Form
     private bool _hotkeyCaptureAlt;
     private bool _hotkeyStopF6;
 
-    public MainForm(string? initialFile = null)
+    public MainForm(string? initialFile = null, string? memoryWarning = null)
     {
         _initialFile = initialFile;
-        _settings = MacroStore.LoadSettings();
+        _memoryWarning = memoryWarning;
+        _settings = LocalMemory.LoadSettings();
         L.SetLanguage(_settings.Language);
         Theme.ApplyFontScale((float)_settings.UiScale);
         Theme.Apply(Theme.Resolve(_settings.ThemeId, _settings.CustomThemeArgb));
@@ -105,6 +109,7 @@ internal sealed partial class MainForm : Form
     private string RecordKeyLabel => _hotkeyRecord ? "F1" : _hotkeyRecordAlt ? "Ctrl+F1" : "—";
     private string PlayKeyLabel => _hotkeyPlay ? "F2" : _hotkeyPlayAlt ? "Ctrl+F2" : "—";
     private string StopKeyLabel => _hotkeyStop ? "F3" : _hotkeyStopAlt ? "Ctrl+F3" : _hotkeyStopF6 ? "F6" : "—";
+    private string PlaybackStopKeys => _hotkeyStopF6 ? "F6 / Esc" : "F3 / Esc";
     private string AutoKeyLabel => _hotkeyAuto ? "F4" : _hotkeyAutoAlt ? "Ctrl+F4" : "—";
     private string CaptureKeyLabel => _hotkeyCapture ? "F5" : _hotkeyCaptureAlt ? "Ctrl+F5" : "—";
     private bool StopHotkeyAvailable => _hotkeyStop || _hotkeyStopAlt || _hotkeyStopF6;
@@ -115,8 +120,10 @@ internal sealed partial class MainForm : Form
     private enum RunState
     {
         Idle,
+        Loading,
         Preparing,
         Recording,
+        Saving,
         Playing,
         AutoClicking
     }
@@ -182,16 +189,7 @@ internal sealed partial class MainForm : Form
 
         _loaded = true;
         ClampToWorkingArea();
-        RefreshHistory();
-
-        if (!string.IsNullOrWhiteSpace(_initialFile))
-        {
-            ImportMacroFile(_initialFile, select: true);
-        }
-        else if (string.Equals(_settings.StartupPage, "auto", StringComparison.OrdinalIgnoreCase))
-        {
-            _nav.SelectedIndex = 1;
-        }
+        RunSafe(LoadInitialHistoryAsync);
 
         if (_settings.CheckUpdatesOnStartup)
         {
@@ -216,8 +214,8 @@ internal sealed partial class MainForm : Form
                  !_hotkeyAuto || !_hotkeyCapture)
         {
             ShowToast(L.T(
-                "F1–F5 被占用 · 已启用 Ctrl+F1–F5",
-                "F1–F5 occupied · using Ctrl+F1–F5"), 8);
+                $"部分 F 键被占用 · 已启用备用键 · {StopKeyLabel} 急停",
+                $"Some function keys are occupied · fallbacks enabled · {StopKeyLabel} stops"), 8);
         }
 
         UpdateHotkeyLabels();
@@ -226,25 +224,33 @@ internal sealed partial class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_state is RunState.Recording or RunState.Saving)
+        {
+            e.Cancel = true;
+            _closeAfterSave = true;
+            if (_state == RunState.Recording)
+            {
+                RunSafe(() => StopRecordingAsync());
+            }
+            return;
+        }
+
+        if (_unsavedRecording != null && !MessageDialog.Show(
+            this,
+            L.T("录制尚未保存", "Unsaved recording"),
+            L.T("退出会丢失这次录制。返回后可点击录制卡片重试，或按 Ctrl+S 另存。",
+                "Exiting will lose this recording. Return to retry from the recording card or press Ctrl+S to save as."),
+            L.T("放弃录制并退出", "Discard and exit"),
+            L.T("返回", "Go back"),
+            danger: true))
+        {
+            e.Cancel = true;
+            return;
+        }
+
         _closing = true;
         _uiTimer.Stop();
         _cts?.Cancel();
-
-        if (_recorder.IsRecording)
-        {
-            try
-            {
-                var events = _recorder.Stop();
-                if (events.Count > 0)
-                {
-                    RecordingLibrary.Add(BuildDocument(events));
-                }
-            }
-            catch
-            {
-                // Closing must not be blocked by an archive failure.
-            }
-        }
 
         _inputGuard.Stop();
 
@@ -258,7 +264,7 @@ internal sealed partial class MainForm : Form
         }
 
         CollectSettings();
-        MacroStore.SaveSettings(_settings);
+        PersistSettings();
         _hud?.HideHud();
         base.OnFormClosing(e);
     }
@@ -299,6 +305,12 @@ internal sealed partial class MainForm : Form
         if (keyData == (Keys.Control | Keys.H))
         {
             ShowHelp();
+            return true;
+        }
+
+        if (keyData == (Keys.Control | Keys.S) && _state == RunState.Idle && _unsavedRecording != null)
+        {
+            RunSafe(SavePendingRecordingAsAsync);
             return true;
         }
 
@@ -369,9 +381,9 @@ internal sealed partial class MainForm : Form
 
         try
         {
-            Directory.CreateDirectory(MacroStore.AppDataDirectory);
+            Directory.CreateDirectory(LocalMemory.DataDirectory);
             File.WriteAllText(
-                Path.Combine(MacroStore.AppDataDirectory, "hotkeys.log"),
+                Path.Combine(LocalMemory.DataDirectory, "hotkeys.log"),
                 $"F1={_hotkeyRecord} ({recordError}) Ctrl+F1={_hotkeyRecordAlt}\r\n" +
                 $"F2={_hotkeyPlay} Ctrl+F2={_hotkeyPlayAlt}\r\n" +
                 $"F3={_hotkeyStop} ({stopError}) Ctrl+F3={_hotkeyStopAlt} F6={_hotkeyStopF6}\r\n" +
@@ -408,13 +420,18 @@ internal sealed partial class MainForm : Form
 
     private void HandleHotkey(int id)
     {
+        if (_closing || _state is RunState.Loading or RunState.Saving)
+        {
+            return;
+        }
+
         switch (id)
         {
             case HotkeyRecord:
             case HotkeyRecordAlt:
                 if (_state == RunState.Recording)
                 {
-                    StopRecording();
+                    RunSafe(() => StopRecordingAsync());
                 }
                 else if (_state == RunState.Idle)
                 {
@@ -493,7 +510,12 @@ internal sealed partial class MainForm : Form
 
     private void UiTimer_Tick(object? sender, EventArgs e)
     {
-        if (_state != RunState.Idle)
+        if (_settingsSaveAt != 0 && Environment.TickCount64 >= _settingsSaveAt)
+        {
+            PersistSettings();
+        }
+
+        if (_state is RunState.Preparing or RunState.Recording or RunState.Playing or RunState.AutoClicking)
         {
             _pulse = (_pulse + 0.06f) % 1f;
             _statusPill.PulsePhase = _pulse;
@@ -547,6 +569,14 @@ internal sealed partial class MainForm : Form
 
         switch (_state)
         {
+            case RunState.Loading:
+                text = L.T("正在读取录制", "Loading recordings");
+                dot = Theme.Amber;
+                break;
+            case RunState.Saving:
+                text = L.T("正在保存录制", "Saving recordings");
+                dot = Theme.Amber;
+                break;
             case RunState.Preparing:
                 text = L.T("准备中", "Preparing");
                 dot = Theme.Amber;
@@ -567,8 +597,8 @@ internal sealed partial class MainForm : Form
                 pulse = true;
                 hudProgress = _playbackPercent / 100.0;
                 hudText = L.T(
-                    $"回放 {_playbackLoop}/{_playbackLoops} · {_playbackPercent}% · 点击 / {StopKeyLabel} 停止",
-                    $"Playing {_playbackLoop}/{_playbackLoops} · {_playbackPercent}% · click / {StopKeyLabel} to stop");
+                    $"回放 {_playbackLoop}/{_playbackLoops} · {_playbackPercent}% · {PlaybackStopKeys} 停止",
+                    $"Playing {_playbackLoop}/{_playbackLoops} · {_playbackPercent}% · {PlaybackStopKeys} to stop");
                 break;
             case RunState.AutoClicking:
                 text = L.T($"连点中 {_autoClicker.Count:N0}", $"Clicking {_autoClicker.Count:N0}");
@@ -589,7 +619,7 @@ internal sealed partial class MainForm : Form
         _statusPill.DotColor = dot;
         _statusPill.Pulse = pulse;
 
-        _autoPulse.Count = _state == RunState.AutoClicking ? _autoClicker.Count : _autoClicker.Count;
+        _autoPulse.Count = _autoClicker.Count;
         _autoPulse.Running = _state == RunState.AutoClicking;
         _autoPulse.Status = _state == RunState.AutoClicking
             ? L.T("正在连点", "Clicking")
@@ -622,7 +652,7 @@ internal sealed partial class MainForm : Form
 
     private void UpdateHud(string text, Color dot, double? progress)
     {
-        if (_state == RunState.Idle)
+        if (string.IsNullOrEmpty(text))
         {
             _hud?.HideHud();
             _lastHudSignature = string.Empty;
@@ -668,8 +698,8 @@ internal sealed partial class MainForm : Form
         else if (_state == RunState.Playing)
         {
             text = L.T(
-                $"正在按原始时间轴回放 · 输入已锁定 · 按 {StopKeyLabel} 或点击上方急停",
-                $"Playing on the original timeline · input locked · press {StopKeyLabel} or click Stop above");
+                $"正在按原始时间轴回放 · 按 {PlaybackStopKeys} 或点击上方急停",
+                $"Playing on the original timeline · press {PlaybackStopKeys} or click Stop above");
             color = Theme.Muted;
         }
         else if (_state == RunState.AutoClicking)
@@ -714,8 +744,10 @@ internal sealed partial class MainForm : Form
     private void UpdateUiEnabled()
     {
         var idle = _state == RunState.Idle;
+        var canStop = _state is RunState.Preparing or RunState.Recording or RunState.Playing or RunState.AutoClicking;
         _playButton.Enabled = idle && _selectedEntry != null;
-        _stopButton.Enabled = _state != RunState.Idle;
+        _stopButton.Enabled = canStop;
+        _recordCard.Enabled = idle || _state == RunState.Recording;
         _importButton.Enabled = idle;
         _folderButton.Enabled = idle;
         _settingsButton.Enabled = idle;
@@ -745,10 +777,12 @@ internal sealed partial class MainForm : Form
         _autoJitter.Enabled = idle;
         _captureButton.Enabled = idle;
         _autoStartButton.Enabled = idle;
-        _autoStopButton.Enabled = _state != RunState.Idle;
+        _autoStopButton.Enabled = canStop;
 
         UpdateCoordinateControls();
-        _recordCard.Hint = _state == RunState.Recording
+        _recordCard.Hint = _unsavedRecording != null && idle
+            ? L.T("录制待保存 · 点击重试，Ctrl+S 另存", "Unsaved recording · click to retry, Ctrl+S to save as")
+            : _state == RunState.Recording
             ? L.T(
                 $"按 {RecordKeyLabel} 或 {StopKeyLabel} 停止",
                 $"Press {RecordKeyLabel} or {StopKeyLabel} to stop")
@@ -810,6 +844,29 @@ internal sealed partial class MainForm : Form
         _settings.AutoJitterPx = _autoJitter.Value;
     }
 
+    private void ScheduleSettingsSave()
+    {
+        _settingsSaveAt = Environment.TickCount64 + 400;
+    }
+
+    private bool PersistSettings()
+    {
+        _settingsSaveAt = 0;
+        try
+        {
+            LocalMemory.SaveSettings(_settings);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!_closing)
+            {
+                ShowToast(L.T("设置保存失败：", "Could not save settings: ") + ex.Message, 8);
+            }
+            return false;
+        }
+    }
+
     private void ClampToWorkingArea()
     {
         var area = Screen.FromControl(this).WorkingArea;
@@ -869,8 +926,7 @@ internal sealed partial class MainForm : Form
                 return;
             }
 
-            StopRecording();
-            ShowToast(L.T("录制事件已达到 20 万条上限，已自动停止", "Recording reached 200k events and stopped"), 6);
+            RunSafe(() => StopRecordingAsync(limitReached: true));
         }));
     }
 
@@ -879,7 +935,7 @@ internal sealed partial class MainForm : Form
         var message = ex.Message;
         try
         {
-            var dir = MacroStore.AppDataDirectory;
+            var dir = LocalMemory.DataDirectory;
             Directory.CreateDirectory(dir);
             File.AppendAllText(
                 Path.Combine(dir, "error.log"),

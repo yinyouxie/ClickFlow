@@ -13,6 +13,9 @@ internal sealed class RecordingCard : Control
     private readonly int _rowHeight;
     private List<DisplayAction>? _actions;
     private string? _loadError;
+    private bool _loading;
+    private int _loadRevision;
+    private int _previewActionCount;
     private bool _selected;
     private bool _expanded;
     private bool _hovered;
@@ -77,19 +80,19 @@ internal sealed class RecordingCard : Control
         }
 
         _expanded = expanded;
-        if (expanded)
-        {
-            LoadActions();
-        }
-        else
-        {
-            _actions = null;
-            _loadError = null;
-        }
+        var revision = ++_loadRevision;
+        _loading = expanded;
+        _actions = null;
+        _loadError = null;
+        _previewActionCount = 0;
 
         UpdateHeight();
         Invalidate();
         ExpandedChanged?.Invoke(this);
+        if (expanded)
+        {
+            _ = LoadActionsAsync(revision);
+        }
     }
 
     public void ToggleExpanded()
@@ -102,19 +105,10 @@ internal sealed class RecordingCard : Control
         var height = _headerHeight;
         if (_expanded)
         {
-            var rows = _actions?.Count ?? 0;
-            if (rows > MaxPreviewActions)
-            {
-                rows = MaxPreviewActions;
-            }
-
-            if (rows == 0)
-            {
-                rows = 1;
-            }
+            var rows = Math.Max(1, _actions?.Count ?? 0);
 
             height += S(10) + rows * _rowHeight + S(12);
-            if ((_actions?.Count ?? 0) > MaxPreviewActions)
+            if (_previewActionCount > MaxPreviewActions)
             {
                 height += S(24);
             }
@@ -125,20 +119,44 @@ internal sealed class RecordingCard : Control
 
     private int S(float value) => (int)Math.Round(value * _scale);
 
-    private void LoadActions()
+    private async Task LoadActionsAsync(int revision)
     {
         try
         {
-            var document = RecordingLibrary.LoadDocument(Entry);
-            _actions = DisplayActionBuilder.Build(document.Events, includePending: true).Actions;
-            _loadError = null;
+            var entry = Entry;
+            var (actions, total) = await Task.Run(() =>
+            {
+                var document = RecordingLibrary.LoadDocument(entry);
+                var result = DisplayActionBuilder.Build(document.Events);
+                var preview = result.Actions.GetRange(0, Math.Min(MaxPreviewActions, result.Actions.Count));
+                return (preview, result.Summary.ActionCount);
+            });
+            if (CanApplyPreview(revision))
+            {
+                _actions = actions;
+                _previewActionCount = total;
+            }
         }
         catch (Exception ex)
         {
-            _actions = null;
-            _loadError = ex.Message;
+            if (CanApplyPreview(revision))
+            {
+                _loadError = ex.Message;
+            }
+        }
+        finally
+        {
+            if (CanApplyPreview(revision))
+            {
+                _loading = false;
+                UpdateHeight();
+                Invalidate();
+                ExpandedChanged?.Invoke(this);
+            }
         }
     }
+
+    private bool CanApplyPreview(int revision) => !IsDisposed && _expanded && revision == _loadRevision;
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
@@ -272,6 +290,19 @@ internal sealed class RecordingCard : Control
         }
 
         y += S(10);
+        if (_loading)
+        {
+            TextRenderer.DrawText(
+                g,
+                L.T("正在读取操作…", "Loading actions…"),
+                Theme.BodySmall,
+                new Rectangle(S(24), y + S(8), Width - S(48), S(22)),
+                Theme.Muted,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(_loadError))
         {
             TextRenderer.DrawText(
@@ -299,21 +330,19 @@ internal sealed class RecordingCard : Control
             return;
         }
 
-        var count = Math.Min(_actions.Count, MaxPreviewActions);
-        for (var i = 0; i < count; i++)
+        foreach (var action in _actions)
         {
-            var action = _actions[i];
             DrawActionRow(g, action, y);
             y += _rowHeight;
         }
 
-        if (_actions.Count > MaxPreviewActions)
+        if (_previewActionCount > MaxPreviewActions)
         {
             TextRenderer.DrawText(
                 g,
                 L.T(
-                    $"还有 {_actions.Count - MaxPreviewActions} 个操作未展开显示",
-                    $"{_actions.Count - MaxPreviewActions} more actions not shown"),
+                    $"还有 {_previewActionCount - MaxPreviewActions} 个操作未展开显示",
+                    $"{_previewActionCount - MaxPreviewActions} more actions not shown"),
                 Theme.BodySmall,
                 new Rectangle(S(24), y + S(4), Width - S(48), S(20)),
                 Theme.MutedDim,

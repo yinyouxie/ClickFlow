@@ -1,13 +1,14 @@
-using System.Text;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
+internal readonly record struct RestoreResult(int Added, int Unreadable);
+
 /// <summary>
-/// Persistent recording library. Only metadata is kept in memory; macro files
-/// are loaded when a recording is expanded or played.
+/// Persistent recording library. The index caches metadata from the macro files.
 /// </summary>
 internal static class RecordingLibrary
 {
@@ -22,298 +23,326 @@ internal static class RecordingLibrary
         Converters = { new JsonStringEnumConverter() }
     };
 
-    public static string FolderPath { get; } = Path.Combine(MacroStore.AppDataDirectory, "recordings");
-
+    public static string FolderPath { get; } = Path.Combine(LocalMemory.DataDirectory, "recordings");
     private static string IndexPath => Path.Combine(FolderPath, "library.json");
 
     public static IReadOnlyList<RecordingEntry> All
     {
         get
         {
-            EnsureLoaded();
             lock (Sync)
             {
+                EnsureLoaded();
                 return Entries.ToArray();
             }
         }
     }
 
-    public static long TotalBytes
-    {
-        get
-        {
-            EnsureLoaded();
-            lock (Sync)
-            {
-                return Entries.Sum(e => e.FileSize);
-            }
-        }
-    }
-
-    public static void EnsureLoaded()
-    {
-        lock (Sync)
-        {
-            if (_loaded)
-            {
-                return;
-            }
-
-            _loaded = true;
-            Directory.CreateDirectory(FolderPath);
-            LoadIndex();
-            MigrateLegacySession();
-            ScanForNewFiles();
-            RemoveMissingFiles();
-            SortAndSaveIfNeeded();
-        }
-    }
-
     public static RecordingEntry Add(MacroDocument document)
     {
-        EnsureLoaded();
         lock (Sync)
         {
-            Directory.CreateDirectory(FolderPath);
-            var id = Guid.NewGuid().ToString("N")[..8];
-            var fileName = $"rec-{DateTime.Now:yyyyMMdd-HHmmss}-{id}.cfmacro";
-            var path = Path.Combine(FolderPath, fileName);
-
-            if (string.IsNullOrWhiteSpace(document.Name))
-            {
-                document.Name = L.T(
-                    $"录制 {DateTime.Now:MM-dd HH:mm}",
-                    $"Recording {DateTime.Now:MM-dd HH:mm}");
-            }
-
-            document.Name = TrimName(document.Name);
-            document.CreatedUtc = DateTime.UtcNow;
-            MacroStore.Save(path, document);
-
-            var display = DisplayActionBuilder.Build(document.Events, includePending: true);
-            var entry = new RecordingEntry
-            {
-                Id = id,
-                FileName = fileName,
-                Name = document.Name,
-                CreatedUtc = document.CreatedUtc,
-                DurationMs = document.DurationMs,
-                ActionCount = display.Summary.ActionCount,
-                ClickCount = display.Summary.ClickCount,
-                DragCount = display.Summary.DragCount,
-                KeyCount = display.Summary.KeyCount,
-                ScrollCount = display.Summary.ScrollCount,
-                EventCount = document.Events.Count,
-                FileSize = new FileInfo(path).Length
-            };
-
-            Entries.Insert(0, entry);
-            SaveIndex();
+            EnsureLoaded();
+            var fileName = $"rec-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{MacroStore.Extension}";
+            var entry = BuildEntry(document, fileName);
+            MacroStore.Save(entry.FilePath, document);
+            entry.FileSize = new FileInfo(entry.FilePath).Length;
+            Entries.Add(entry);
+            SortAndSave();
             return entry;
         }
     }
 
-    public static MacroDocument LoadDocument(RecordingEntry entry)
-    {
-        if (!File.Exists(entry.FilePath))
-        {
-            throw new FileNotFoundException(
-                L.T("录制文件已经不存在。", "The recording file no longer exists."),
-                entry.FilePath);
-        }
-
-        return MacroStore.Load(entry.FilePath);
-    }
+    public static MacroDocument LoadDocument(RecordingEntry entry) => MacroStore.Load(entry.FilePath);
 
     public static void Delete(RecordingEntry entry)
     {
-        EnsureLoaded();
         lock (Sync)
         {
-            try
-            {
-                if (File.Exists(entry.FilePath))
-                {
-                    File.Delete(entry.FilePath);
-                }
-            }
-            finally
-            {
-                Entries.RemoveAll(e => e.Id == entry.Id);
-                SaveIndex();
-            }
+            EnsureLoaded();
+            File.Delete(entry.FilePath);
+            Entries.RemoveAll(item => SamePath(item.FileName, entry.FileName));
+            SaveIndex();
         }
     }
 
     public static RecordingEntry Import(string path)
     {
-        EnsureLoaded();
-        var document = MacroStore.Load(path);
-        return Add(document);
-    }
-
-    public static void OpenFolder()
-    {
-        Directory.CreateDirectory(FolderPath);
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        var fullPath = Path.GetFullPath(path);
+        var document = MacroStore.Load(fullPath);
+        var fileName = Path.GetFileName(fullPath);
+        if (!IsRecordingFileName(fileName) ||
+            !SamePath(Path.GetDirectoryName(fullPath)!, FolderPath))
         {
-            FileName = FolderPath,
-            UseShellExecute = true
-        });
+            document.CreatedUtc = DateTime.UtcNow;
+            return Add(document);
+        }
+
+        lock (Sync)
+        {
+            EnsureLoaded();
+            var existing = Entries.Find(entry => SamePath(entry.FileName, fileName));
+            if (existing != null)
+            {
+                return existing;
+            }
+
+            var entry = BuildEntry(document, fileName);
+            entry.FileSize = new FileInfo(fullPath).Length;
+            Entries.Add(entry);
+            SortAndSave();
+            return entry;
+        }
     }
 
-    private static void LoadIndex()
+    public static RestoreResult RestoreFrom(string dataDirectory)
     {
-        Entries.Clear();
-        if (!File.Exists(IndexPath))
+        lock (Sync)
+        {
+            EnsureLoaded();
+            if (SamePath(dataDirectory, LocalMemory.DataDirectory))
+            {
+                return default;
+            }
+
+            var added = 0;
+            var unreadable = 0;
+            try
+            {
+                foreach (var path in EnumerateLegacyRecordings(dataDirectory))
+                {
+                    try
+                    {
+                        if (RestoreFile(path))
+                        {
+                            added++;
+                        }
+                    }
+                    catch (Exception ex) when (ex is JsonException or InvalidDataException)
+                    {
+                        unreadable++;
+                    }
+                }
+            }
+            finally
+            {
+                if (added > 0)
+                {
+                    SortAndSave();
+                }
+            }
+
+            return new RestoreResult(added, unreadable);
+        }
+    }
+
+    public static void OpenFolder() => LocalMemory.OpenDirectory(FolderPath);
+
+    private static IEnumerable<string> EnumerateLegacyRecordings(string dataDirectory)
+    {
+        var recordings = Path.Combine(dataDirectory, "recordings");
+        if (Directory.Exists(recordings))
+        {
+            foreach (var path in Directory.EnumerateFiles(recordings, "*" + MacroStore.Extension))
+            {
+                yield return path;
+            }
+        }
+
+        var lastSession = Path.Combine(dataDirectory, "last-session.cfmacro");
+        if (File.Exists(lastSession))
+        {
+            yield return lastSession;
+        }
+    }
+
+    private static bool RestoreFile(string path)
+    {
+        using var source = File.OpenRead(path);
+        var fileName = Path.GetFileName(path);
+        var destination = Path.Combine(FolderPath, fileName);
+        if (File.Exists(destination))
+        {
+            var sourceHash = Convert.ToHexString(SHA256.HashData(source));
+            if (sourceHash == HashFile(destination))
+            {
+                return false;
+            }
+
+            fileName = $"restored-{sourceHash}{MacroStore.Extension}";
+            destination = Path.Combine(FolderPath, fileName);
+            if (File.Exists(destination) && sourceHash == HashFile(destination))
+            {
+                return false;
+            }
+        }
+
+        source.Position = 0;
+        var entry = BuildEntry(MacroStore.Read(source, path), fileName);
+        source.Position = 0;
+        entry.FileSize = source.Length;
+        LocalMemory.WriteAtomically(destination, source.CopyTo, overwrite: false);
+        Entries.Add(entry);
+        return true;
+    }
+
+    private static string HashFile(string path)
+    {
+        using var file = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(file));
+    }
+
+    private static void EnsureLoaded()
+    {
+        if (_loaded)
         {
             return;
         }
 
+        Directory.CreateDirectory(FolderPath);
+        var indexRead = LoadIndex();
+        var changed = Entries.RemoveAll(entry => !File.Exists(entry.FilePath)) > 0;
+        changed |= MigrateLegacySession();
+        changed |= ScanForNewFiles();
+
+        if (changed || !indexRead)
+        {
+            SortAndSave();
+        }
+        _loaded = true;
+    }
+
+    private static bool LoadIndex()
+    {
+        Entries.Clear();
         try
         {
-            var json = File.ReadAllText(IndexPath, Encoding.UTF8);
-            var index = JsonSerializer.Deserialize<RecordingIndex>(json, IndexOptions);
-            if (index?.Entries != null)
+            using var file = File.OpenRead(IndexPath);
+            var index = JsonSerializer.Deserialize<RecordingIndex>(file, IndexOptions);
+            if (index?.Entries == null)
             {
-                Entries.AddRange(index.Entries.Where(e =>
-                    !string.IsNullOrWhiteSpace(e.FileName) &&
-                    !string.IsNullOrWhiteSpace(e.Name)));
+                return false;
             }
+
+            var knownNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Entries.AddRange(index.Entries.Where(entry => entry != null &&
+                IsRecordingFileName(entry.FileName) &&
+                !string.IsNullOrWhiteSpace(entry.Name) &&
+                entry.DurationMs is >= 0 and <= long.MaxValue / TimeSpan.TicksPerMillisecond &&
+                knownNames.Add(entry.FileName)));
+            return Entries.Count == index.Entries.Count;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            Entries.Clear();
+            return false;
         }
     }
 
-    private static void MigrateLegacySession()
+    private static bool MigrateLegacySession()
     {
-        var legacyPaths = new[]
+        var path = Path.Combine(LocalMemory.DataDirectory, "last-session.cfmacro");
+        if (!File.Exists(path))
         {
-            MacroStore.LastMacroPath,
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "ClickFlow",
-                "last-session.cfmacro")
-        }.Distinct(StringComparer.OrdinalIgnoreCase);
+            return false;
+        }
 
-        foreach (var path in legacyPaths)
+        try
         {
+            var added = RestoreFile(path);
+            File.Delete(path);
+            return added;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        {
+            // Keep an unreadable or inaccessible legacy file for manual recovery.
+            return false;
+        }
+    }
+
+    private static bool ScanForNewFiles()
+    {
+        var changed = false;
+        var known = Entries.Select(entry => entry.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in Directory.EnumerateFiles(FolderPath, "*" + MacroStore.Extension))
+        {
+            var fileName = Path.GetFileName(path);
+            if (!known.Add(fileName))
+            {
+                continue;
+            }
+
             try
             {
-                if (!File.Exists(path))
-                {
-                    continue;
-                }
-
-                var document = MacroStore.Load(path);
-                if (document.Events.Count == 0)
-                {
-                    File.Delete(path);
-                    continue;
-                }
-
-                document.Name = string.IsNullOrWhiteSpace(document.Name)
-                    ? L.T("之前录制的宏", "Previous recording")
-                    : document.Name;
-                Add(document);
-                File.Delete(path);
+                var entry = BuildEntry(MacroStore.Load(path), fileName);
+                entry.FileSize = new FileInfo(path).Length;
+                Entries.Add(entry);
+                changed = true;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
             {
-                // A broken legacy session must not block the library.
+                // Other recordings remain available when one file cannot be read.
             }
         }
+
+        return changed;
     }
 
-    private static void ScanForNewFiles()
+    private static RecordingEntry BuildEntry(MacroDocument document, string fileName)
     {
-        try
+        document.Name = string.IsNullOrWhiteSpace(document.Name)
+            ? L.T($"录制 {DateTime.Now:MM-dd HH:mm}", $"Recording {DateTime.Now:MM-dd HH:mm}")
+            : document.Name.Trim();
+        if (document.Name.Length > 80)
         {
-            var known = Entries.Select(e => e.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var path in Directory.EnumerateFiles(FolderPath, "*.cfmacro"))
-            {
-                var fileName = Path.GetFileName(path);
-                if (known.Contains(fileName))
-                {
-                    continue;
-                }
+            document.Name = document.Name[..77] + "…";
+        }
 
-                try
-                {
-                    var document = MacroStore.Load(path);
-                    var display = DisplayActionBuilder.Build(document.Events, includePending: true);
-                    Entries.Add(new RecordingEntry
-                    {
-                        Id = Path.GetFileNameWithoutExtension(fileName),
-                        FileName = fileName,
-                        Name = string.IsNullOrWhiteSpace(document.Name)
-                            ? Path.GetFileNameWithoutExtension(fileName)
-                            : document.Name,
-                        CreatedUtc = document.CreatedUtc == default
-                            ? File.GetLastWriteTimeUtc(path)
-                            : document.CreatedUtc,
-                        DurationMs = document.DurationMs,
-                        ActionCount = display.Summary.ActionCount,
-                        ClickCount = display.Summary.ClickCount,
-                        DragCount = display.Summary.DragCount,
-                        KeyCount = display.Summary.KeyCount,
-                        ScrollCount = display.Summary.ScrollCount,
-                        EventCount = document.Events.Count,
-                        FileSize = new FileInfo(path).Length
-                    });
-                }
-                catch
-                {
-                    // Ignore files that are not valid ClickFlow macros.
-                }
-            }
-        }
-        catch
+        var summary = DisplayActionBuilder.Build(document.Events, sortActions: false).Summary;
+        return new RecordingEntry
         {
-            // If the folder cannot be scanned, keep the index contents.
-        }
+            Id = Path.GetFileNameWithoutExtension(fileName),
+            FileName = fileName,
+            Name = document.Name,
+            CreatedUtc = document.CreatedUtc,
+            DurationMs = document.DurationMs,
+            ActionCount = summary.ActionCount,
+            ClickCount = summary.ClickCount,
+            DragCount = summary.DragCount,
+            KeyCount = summary.KeyCount,
+            ScrollCount = summary.ScrollCount,
+            EventCount = document.Events.Count
+        };
     }
 
-    private static void RemoveMissingFiles()
-    {
-        Entries.RemoveAll(e => !File.Exists(e.FilePath));
-    }
+    private static bool IsRecordingFileName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) &&
+        name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+        string.Equals(Path.GetExtension(name), MacroStore.Extension, StringComparison.OrdinalIgnoreCase);
 
-    private static void SortAndSaveIfNeeded()
+    private static bool SamePath(string left, string right) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(left), Path.TrimEndingDirectorySeparator(right),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static void SortAndSave()
     {
-        var sorted = Entries.OrderByDescending(e => e.CreatedUtc).ToList();
-        var changed = !Entries.Select(e => e.Id).SequenceEqual(sorted.Select(e => e.Id));
-        Entries.Clear();
-        Entries.AddRange(sorted);
-        if (changed || !File.Exists(IndexPath))
+        Entries.Sort((first, second) =>
         {
-            SaveIndex();
-        }
+            var times = second.CreatedUtc.CompareTo(first.CreatedUtc);
+            return times != 0 ? times : StringComparer.OrdinalIgnoreCase.Compare(first.FileName, second.FileName);
+        });
+        SaveIndex();
     }
 
     private static void SaveIndex()
     {
         try
         {
-            Directory.CreateDirectory(FolderPath);
-            var json = JsonSerializer.Serialize(
-                new RecordingIndex { Entries = Entries },
-                IndexOptions);
-            var temp = IndexPath + ".tmp";
-            File.WriteAllText(temp, json, new UTF8Encoding(false));
-            File.Move(temp, IndexPath, true);
+            LocalMemory.WriteAtomically(IndexPath, file =>
+                JsonSerializer.Serialize(file, new RecordingIndex { Entries = Entries }, IndexOptions));
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The next start can rebuild the index from the macro files.
+            // A later startup can rebuild the index from the durable macro files.
         }
-    }
-
-    private static string TrimName(string name)
-    {
-        name = name.Trim();
-        return name.Length <= 80 ? name : name[..77] + "…";
     }
 }

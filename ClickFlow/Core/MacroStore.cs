@@ -1,41 +1,13 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ClickFlow.UI;
 
 namespace ClickFlow.Core;
-
-public sealed class AppSettings
-{
-    public double PlaybackSpeed { get; set; } = 1.0;
-    public int LoopCount { get; set; } = 1;
-    public int StartDelaySeconds { get; set; } = 3;
-    public bool RecordMouseMoves { get; set; } = true;
-    public bool RestoreCursor { get; set; } = true;
-    public string ThemeId { get; set; } = "deep-space";
-    public int CustomThemeArgb { get; set; }
-    public double UiScale { get; set; } = 1.0;
-    public string Language { get; set; } = "zh-CN";
-    public string StartupPage { get; set; } = "macro";
-    public bool CheckUpdatesOnStartup { get; set; }
-
-    public bool AutoUseCurrentPosition { get; set; } = true;
-    public int AutoX { get; set; }
-    public int AutoY { get; set; }
-    public MouseButtonKind AutoButton { get; set; } = MouseButtonKind.Left;
-    public int AutoIntervalMs { get; set; } = 100;
-    public int AutoCount { get; set; }
-    public int AutoJitterPx { get; set; }
-}
 
 internal static class MacroStore
 {
     public const string Extension = ".cfmacro";
-
-    public static readonly string AppDataDirectory = ResolveDataDirectory();
-
-    public static readonly string LastMacroPath = Path.Combine(AppDataDirectory, "last-session.cfmacro");
-
-    private static readonly string SettingsPath = Path.Combine(AppDataDirectory, "settings.json");
+    private const long MaxTimestamp = long.MaxValue / TimeSpan.TicksPerMillisecond;
 
     private static readonly JsonSerializerOptions FileOptions = new()
     {
@@ -47,34 +19,52 @@ internal static class MacroStore
 
     public static void Save(string path, MacroDocument document)
     {
-        var fullPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var json = JsonSerializer.Serialize(document, FileOptions);
-        var temp = fullPath + ".tmp";
-        File.WriteAllText(temp, json, new UTF8Encoding(false));
-        File.Move(temp, fullPath, true);
+        LocalMemory.WriteAtomically(path, file => JsonSerializer.Serialize(file, document, FileOptions));
     }
 
     public static MacroDocument Load(string path)
     {
-        var json = File.ReadAllText(path, Encoding.UTF8);
-        var document = JsonSerializer.Deserialize<MacroDocument>(json, FileOptions)
-            ?? throw new InvalidDataException("文件内容不是有效的轻录宏。");
+        using var file = File.OpenRead(path);
+        return Read(file, path);
+    }
+
+    internal static MacroDocument Read(Stream file, string path)
+    {
+        var document = JsonSerializer.Deserialize<MacroDocument>(file, FileOptions)
+            ?? throw new InvalidDataException(L.T("这不是有效的轻录宏。", "This is not a valid ClickFlow macro."));
+        if (document.Version != MacroDocument.CurrentVersion)
+        {
+            throw new InvalidDataException(L.T(
+                $"不支持的宏文件版本：{document.Version}。",
+                $"Unsupported macro file version: {document.Version}."));
+        }
 
         document.Events ??= new List<MacroEvent>();
-        document.Events = document.Events
-            .Where(e => e != null)
-            .OrderBy(e => e.T)
-            .ToList();
-
-        if (document.Events.Count == 0)
+        document.Events.RemoveAll(evt => evt is null);
+        if (document.IsEmpty)
         {
-            throw new InvalidDataException("这个宏里没有任何操作。");
+            throw new InvalidDataException(L.T("这个宏里没有任何操作。", "This macro contains no actions."));
+        }
+
+        var previousTime = 0L;
+        var isOrdered = true;
+        for (var i = 0; i < document.Events.Count; i++)
+        {
+            var evt = document.Events[i];
+            if (!IsValid(evt))
+            {
+                throw new InvalidDataException(L.T(
+                    $"宏文件中的第 {i + 1} 个事件无效。",
+                    $"Event {i + 1} in the macro file is invalid."));
+            }
+
+            isOrdered &= evt.T >= previousTime;
+            previousTime = evt.T;
+        }
+
+        if (!isOrdered)
+        {
+            document.Events = document.Events.OrderBy(evt => evt.T).ToList();
         }
 
         if (string.IsNullOrWhiteSpace(document.Name))
@@ -85,100 +75,20 @@ internal static class MacroStore
         return document;
     }
 
-    public static void SaveLastSession(MacroDocument document)
+    private static bool IsValid(MacroEvent evt)
     {
-        if (document.IsEmpty)
+        if (evt.T < 0 || evt.T > MaxTimestamp)
         {
-            return;
+            return false;
         }
 
-        Directory.CreateDirectory(AppDataDirectory);
-        Save(LastMacroPath, document);
-    }
-
-    public static MacroDocument? TryLoadLastSession()
-    {
-        try
+        return evt.Kind switch
         {
-            if (!File.Exists(LastMacroPath))
-            {
-                return null;
-            }
-
-            return Load(LastMacroPath);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    public static AppSettings LoadSettings()
-    {
-        try
-        {
-            if (!File.Exists(SettingsPath))
-            {
-                return new AppSettings();
-            }
-
-            var json = File.ReadAllText(SettingsPath, Encoding.UTF8);
-            return JsonSerializer.Deserialize<AppSettings>(json, FileOptions) ?? new AppSettings();
-        }
-        catch
-        {
-            return new AppSettings();
-        }
-    }
-
-    public static void SaveSettings(AppSettings settings)
-    {
-        try
-        {
-            Directory.CreateDirectory(AppDataDirectory);
-            var json = JsonSerializer.Serialize(settings, FileOptions);
-            var temp = SettingsPath + ".tmp";
-            File.WriteAllText(temp, json, new UTF8Encoding(false));
-            File.Move(temp, SettingsPath, true);
-        }
-        catch
-        {
-            // Settings are nice-to-have; never block closing the app for them.
-        }
-    }
-
-    private static string ResolveDataDirectory()
-    {
-        var overridePath = Environment.GetEnvironmentVariable("CLICKFLOW_DATA_DIR");
-        if (!string.IsNullOrWhiteSpace(overridePath))
-        {
-            return Path.GetFullPath(overridePath);
-        }
-
-        var portableFlag = Path.Combine(AppContext.BaseDirectory, "portable.flag");
-        if (File.Exists(portableFlag))
-        {
-            return Path.Combine(AppContext.BaseDirectory, "data");
-        }
-
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ClickFlow");
-    }
-
-    public static string GetDefaultSaveDirectory()
-    {
-        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        var preferred = Path.Combine(documents, "ClickFlow");
-        try
-        {
-            Directory.CreateDirectory(preferred);
-            return preferred;
-        }
-        catch
-        {
-            Directory.CreateDirectory(AppDataDirectory);
-            return AppDataDirectory;
-        }
+            MacroEventKind.Move or MacroEventKind.Wheel => true,
+            MacroEventKind.Down or MacroEventKind.Up => Enum.IsDefined(evt.Button),
+            MacroEventKind.KeyDown or MacroEventKind.KeyUp =>
+                evt.Data is >= 1 and <= 254 && evt.Scan is >= 0 and <= ushort.MaxValue,
+            _ => false
+        };
     }
 }

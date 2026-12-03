@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using ClickFlow.UI;
+
+namespace ClickFlow.Core;
+
+public sealed class AppSettings
+{
+    public double PlaybackSpeed { get; set; } = 1.0;
+    public int LoopCount { get; set; } = 1;
+    public int StartDelaySeconds { get; set; } = 3;
+    public bool RecordMouseMoves { get; set; } = true;
+    public bool RestoreCursor { get; set; } = true;
+    public string ThemeId { get; set; } = "deep-space";
+    public int CustomThemeArgb { get; set; }
+    public double UiScale { get; set; } = 1.0;
+    public string Language { get; set; } = "zh-CN";
+    public string StartupPage { get; set; } = "macro";
+    public bool CheckUpdatesOnStartup { get; set; }
+    public string? LastRecordingFile { get; set; }
+
+    public bool AutoUseCurrentPosition { get; set; } = true;
+    public int AutoX { get; set; }
+    public int AutoY { get; set; }
+    public MouseButtonKind AutoButton { get; set; } = MouseButtonKind.Left;
+    public int AutoIntervalMs { get; set; } = 100;
+    public int AutoCount { get; set; }
+    public int AutoJitterPx { get; set; }
+}
+
+internal static class LocalMemory
+{
+    private static readonly string? DataOverride = Environment.GetEnvironmentVariable("CLICKFLOW_DATA_DIR");
+    private static readonly string AdjacentData = Path.Combine(AppContext.BaseDirectory, "data");
+    private static readonly JsonSerializerOptions SettingsOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public static string DataDirectory { get; } = ResolveDataDirectory(
+        AppContext.BaseDirectory,
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        DataOverride);
+    private static string SettingsPath => Path.Combine(DataDirectory, "settings.json");
+
+    public static AppSettings LoadSettings()
+    {
+        try
+        {
+            return File.Exists(SettingsPath) ? ReadSettings(SettingsPath) : new AppSettings();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return new AppSettings();
+        }
+    }
+
+    public static void SaveSettings(AppSettings settings)
+    {
+        WriteAtomically(SettingsPath, file => JsonSerializer.Serialize(file, settings, SettingsOptions));
+    }
+
+    public static string? RestoreAdjacentData()
+    {
+        return string.IsNullOrWhiteSpace(DataOverride) ? RestoreAdjacentData(AdjacentData) : null;
+    }
+
+    internal static string? RestoreAdjacentData(string adjacentData)
+    {
+        if (string.Equals(DataDirectory, adjacentData, StringComparison.OrdinalIgnoreCase) ||
+            !IsMemoryDirectory(adjacentData))
+        {
+            return null;
+        }
+
+        var directoryKey = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(adjacentData.ToUpperInvariant())));
+        var marker = Path.Combine(DataDirectory, $"migrated-{directoryKey}.done");
+        if (File.Exists(marker))
+        {
+            return null;
+        }
+
+        try
+        {
+            var legacySettings = Path.Combine(adjacentData, "settings.json");
+            var invalidSettings = false;
+            if (!File.Exists(SettingsPath) && File.Exists(legacySettings))
+            {
+                try
+                {
+                    SaveSettings(ReadSettings(legacySettings));
+                }
+                catch (JsonException)
+                {
+                    invalidSettings = true;
+                }
+            }
+
+            var result = RecordingLibrary.RestoreFrom(adjacentData);
+            WriteAtomically(marker, _ => { });
+            return invalidSettings || result.Unreadable > 0
+                ? L.T(
+                    "部分旧版数据无法读取。原文件仍在旧版 data 文件夹。",
+                    "Some previous data could not be read. The original files are in the old data folder.")
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return L.T(
+                $"旧版数据恢复未完成。可在设置中重试找回录制。\n{ex.Message}",
+                $"Previous data recovery did not finish. You can retry from Settings.\n{ex.Message}");
+        }
+    }
+
+    public static bool IsMemoryDirectory(string directory) =>
+        Directory.Exists(Path.Combine(directory, "recordings")) ||
+        File.Exists(Path.Combine(directory, "last-session.cfmacro")) ||
+        File.Exists(Path.Combine(directory, "settings.json"));
+
+    public static void OpenDirectory(string? path = null)
+    {
+        path ??= DataDirectory;
+        Directory.CreateDirectory(path);
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
+    internal static void WriteAtomically(string path, Action<FileStream> write, bool overwrite = true)
+    {
+        path = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var file = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                write(file);
+                file.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporaryPath, path, overwrite);
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(temporaryPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Retain the exception from the original write, if any.
+            }
+        }
+    }
+
+    private static AppSettings ReadSettings(string path)
+    {
+        using var file = File.OpenRead(path);
+        return JsonSerializer.Deserialize<AppSettings>(file, SettingsOptions)
+            ?? throw new JsonException("Empty ClickFlow settings.");
+    }
+
+    internal static string ResolveDataDirectory(string executableDirectory, string localAppData, string? dataOverride)
+    {
+        if (!string.IsNullOrWhiteSpace(dataOverride))
+        {
+            return Path.GetFullPath(dataOverride);
+        }
+
+        var flag = Path.Combine(executableDirectory, "portable.flag");
+        if (File.Exists(flag))
+        {
+            try
+            {
+                if (string.Equals(File.ReadAllText(flag).Trim(), "portable", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Path.Combine(localAppData, "ClickFlow");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Preserve the portable path if the marker cannot be read.
+            }
+            return Path.Combine(executableDirectory, "data");
+        }
+
+        return Path.Combine(localAppData, "ClickFlow");
+    }
+}

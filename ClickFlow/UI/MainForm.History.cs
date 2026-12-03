@@ -5,55 +5,102 @@ namespace ClickFlow.UI;
 
 internal sealed partial class MainForm
 {
-    private void RefreshHistory(string? selectId = null)
+    private async Task LoadInitialHistoryAsync()
     {
-        var previousId = selectId ?? _selectedEntry?.Id;
-        foreach (var card in _historyCards)
+        SetState(RunState.Loading);
+        try
         {
-            card.Dispose();
+            var entries = await Task.Run(() => RecordingLibrary.All);
+            if (_closing)
+            {
+                return;
+            }
+            RefreshHistory(entries, _settings.LastRecordingFile);
+        }
+        finally
+        {
+            if (!_closing)
+            {
+                SetState(RunState.Idle);
+            }
         }
 
-        _historyCards.Clear();
-        _historyFlow.Controls.Clear();
-
-        var entries = RecordingLibrary.All;
-        var scale = WindowEffects.GetDpiScale(this);
-        foreach (var entry in entries)
+        if (!string.IsNullOrWhiteSpace(_initialFile))
         {
-            var card = new RecordingCard(entry, scale);
-            card.SelectedRequested += OnCardSelected;
-            card.PlayRequested += OnCardPlayRequested;
-            card.DeleteRequested += OnCardDeleteRequested;
-            card.ExpandedChanged += _ => ResizeHistoryCards();
-            _historyCards.Add(card);
-            _historyFlow.Controls.Add(card);
+            await ImportMacroFileAsync(_initialFile);
+        }
+        else if (string.Equals(_settings.StartupPage, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            _nav.SelectedIndex = 1;
         }
 
+        if (!_closing && _memoryWarning != null)
+        {
+            MessageDialog.Show(
+                this, L.T("恢复旧版数据", "Recover previous data"), _memoryWarning, L.T("知道了", "OK"));
+        }
+    }
+
+    private void RefreshHistory(IReadOnlyList<RecordingEntry> entries, string? selectFile = null)
+    {
+        var previousFile = selectFile ?? _selectedEntry?.FileName;
+        var previousCards = _historyCards.ToDictionary(card => card.Entry.FileName, StringComparer.OrdinalIgnoreCase);
+        var currentFiles = entries.Select(entry => entry.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        _historyFlow.SuspendLayout();
+        try
+        {
+            foreach (var card in _historyCards)
+            {
+                if (!currentFiles.Contains(card.Entry.FileName))
+                {
+                    card.Dispose();
+                }
+            }
+
+            _historyCards.Clear();
+            var scale = WindowEffects.GetDpiScale(this);
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (!previousCards.TryGetValue(entry.FileName, out var card))
+                {
+                    card = new RecordingCard(entry, scale) { Enabled = _state == RunState.Idle };
+                    card.SelectedRequested += OnCardSelected;
+                    card.PlayRequested += OnCardPlayRequested;
+                    card.DeleteRequested += OnCardDeleteRequested;
+                    card.ExpandedChanged += _ => ResizeHistoryCards();
+                    _historyFlow.Controls.Add(card);
+                }
+
+                _historyCards.Add(card);
+                if (_historyFlow.Controls[i] != card)
+                {
+                    _historyFlow.Controls.SetChildIndex(card, i);
+                }
+            }
+
+            ResizeHistoryCards();
+        }
+        finally
+        {
+            _historyFlow.ResumeLayout(true);
+        }
+
+        var bytes = FormatBytes(entries.Sum(entry => entry.FileSize));
         _historyCount.Text = L.T($"{entries.Count} 条", $"{entries.Count} items");
         _historySize.Text = entries.Count == 0
             ? L.T("本地保存", "Saved locally")
-            : L.T(
-                $"{FormatBytes(RecordingLibrary.TotalBytes)} · 本地保存",
-                $"{FormatBytes(RecordingLibrary.TotalBytes)} · saved locally");
+            : L.T($"{bytes} · 本地保存", $"{bytes} · saved locally");
         _historyEmpty.Visible = entries.Count == 0;
         if (_historyEmpty.Visible)
         {
             _historyEmpty.BringToFront();
         }
 
-        ResizeHistoryCards();
-
-        var selected = previousId == null
-            ? null
-            : _historyCards.FirstOrDefault(c => c.Entry.Id == previousId);
-        if (selected != null)
-        {
-            SelectEntry(selected.Entry, selected);
-        }
-        else
-        {
-            SelectEntry(null, null);
-        }
+        var selected = _historyCards.Find(card => string.Equals(
+            card.Entry.FileName, previousFile, StringComparison.OrdinalIgnoreCase));
+        SelectEntry(selected?.Entry, selected);
     }
 
     private void ResizeHistoryCards()
@@ -129,23 +176,24 @@ internal sealed partial class MainForm
             L.T("删除", "Delete"),
             L.T("取消", "Cancel"),
             danger: true);
-        if (!confirmed)
+        if (!confirmed || _state != RunState.Idle)
         {
             return;
         }
 
+        RunSafe(() => DeleteRecordingAsync(card.Entry));
+    }
+
+    private async Task DeleteRecordingAsync(RecordingEntry entry)
+    {
+        var nextFile = _selectedEntry == entry
+            ? _historyCards.Find(card => card.Entry != entry)?.Entry.FileName
+            : _selectedEntry?.FileName;
+        SetState(RunState.Saving);
         try
         {
-            var deletedId = card.Entry.Id;
-            var nextId = _historyCards
-                .FirstOrDefault(c => c.Entry.Id != deletedId)?.Entry.Id;
-            RecordingLibrary.Delete(card.Entry);
-            if (_selectedEntry?.Id == deletedId)
-            {
-                _selectedEntry = null;
-            }
-
-            RefreshHistory(nextId);
+            await Task.Run(() => RecordingLibrary.Delete(entry));
+            RefreshHistory(RecordingLibrary.All, nextFile);
             ShowToast(L.T("已删除录制和本地文件", "Recording and local file deleted"), 2.5);
         }
         catch (Exception ex)
@@ -157,14 +205,24 @@ internal sealed partial class MainForm
                 L.T("知道了", "OK"),
                 danger: true);
         }
+        finally
+        {
+            FinishSaving();
+        }
     }
 
     private void SelectEntry(RecordingEntry? entry, RecordingCard? card = null)
     {
         _selectedEntry = entry;
+        if (!string.Equals(_settings.LastRecordingFile, entry?.FileName, StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.LastRecordingFile = entry?.FileName;
+            ScheduleSettingsSave();
+        }
+
         foreach (var historyCard in _historyCards)
         {
-            historyCard.SetSelected(entry != null && historyCard.Entry.Id == entry.Id);
+            historyCard.SetSelected(historyCard.Entry == entry);
         }
 
         if (card != null)
@@ -200,35 +258,22 @@ internal sealed partial class MainForm
             return;
         }
 
-        ImportMacroFile(dialog.FileName, select: true);
+        var path = dialog.FileName;
+        RunSafe(() => ImportMacroFileAsync(path));
     }
 
-    private void ImportMacroFile(string path, bool select)
+    private async Task ImportMacroFileAsync(string path)
     {
+        if (_state != RunState.Idle)
+        {
+            return;
+        }
+
+        SetState(RunState.Saving);
         try
         {
-            var fullPath = Path.GetFullPath(path);
-            var folder = Path.GetFullPath(RecordingLibrary.FolderPath);
-            if (fullPath.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-            {
-                RefreshHistory();
-                var existing = _historyCards.FirstOrDefault(c =>
-                    string.Equals(
-                        Path.GetFullPath(c.Entry.FilePath),
-                        fullPath,
-                        StringComparison.OrdinalIgnoreCase));
-                if (existing != null && select)
-                {
-                    SelectEntry(existing.Entry, existing);
-                }
-
-                return;
-            }
-
-            var entry = RecordingLibrary.Import(fullPath);
-            RefreshHistory(entry.Id);
-            var card = _historyCards.FirstOrDefault(c => c.Entry.Id == entry.Id);
-            SelectEntry(entry, card);
+            var entry = await Task.Run(() => RecordingLibrary.Import(path));
+            RefreshHistory(RecordingLibrary.All, entry.FileName);
             ShowToast(L.T($"已导入 · {entry.Name}", $"Imported · {entry.Name}"), 3);
         }
         catch (Exception ex)
@@ -239,6 +284,10 @@ internal sealed partial class MainForm
                 ex.Message,
                 L.T("知道了", "OK"),
                 danger: true);
+        }
+        finally
+        {
+            FinishSaving();
         }
     }
 
@@ -271,7 +320,7 @@ internal sealed partial class MainForm
             var macro = files.FirstOrDefault(IsMacroFile);
             if (macro != null)
             {
-                ImportMacroFile(macro, select: true);
+                RunSafe(() => ImportMacroFileAsync(macro));
             }
         }
     }
