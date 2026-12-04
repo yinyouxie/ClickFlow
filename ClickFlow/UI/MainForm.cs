@@ -76,6 +76,8 @@ internal sealed partial class MainForm : Form
         _initialFile = initialFile;
         _memoryWarning = memoryWarning;
         _settings = LocalMemory.LoadSettings();
+        _uiTimer = new System.Windows.Forms.Timer { Interval = 80 };
+        _uiTimer.Tick += UiTimer_Tick;
         L.SetLanguage(_settings.Language);
         Theme.ApplyFontScale((float)_settings.UiScale);
         Theme.Apply(Theme.Resolve(_settings.ThemeId, _settings.CustomThemeArgb));
@@ -85,8 +87,6 @@ internal sealed partial class MainForm : Form
         WireEvents();
         ApplySettingsToUi();
 
-        _uiTimer = new System.Windows.Forms.Timer { Interval = 80 };
-        _uiTimer.Tick += UiTimer_Tick;
         _recorder.EventLimitReached += OnEventLimitReached;
 
         try
@@ -141,15 +141,10 @@ internal sealed partial class MainForm : Form
         RegisterHotkeys();
     }
 
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        UpdateBackdrop();
-    }
-
     private void UpdateBackdrop()
     {
-        var next = Theme.CreateBackdrop(ClientSize);
+        // BackgroundImageLayout scales the same gradient as the window is resized.
+        var next = Theme.CreateBackdrop(new Size(640, 420));
         var previous = _backdrop;
         _backdrop = next;
         BackgroundImage = next;
@@ -181,7 +176,6 @@ internal sealed partial class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        _uiTimer.Start();
         if (_loaded)
         {
             return;
@@ -189,6 +183,7 @@ internal sealed partial class MainForm : Form
 
         _loaded = true;
         ClampToWorkingArea();
+        CreatePageHandles(_autoPage);
         RunSafe(LoadInitialHistoryAsync);
 
         if (_settings.CheckUpdatesOnStartup)
@@ -508,6 +503,9 @@ internal sealed partial class MainForm : Form
         }
     }
 
+    private bool HasActiveAnimation =>
+        _state is RunState.Preparing or RunState.Recording or RunState.Playing or RunState.AutoClicking;
+
     private void UiTimer_Tick(object? sender, EventArgs e)
     {
         if (_settingsSaveAt != 0 && Environment.TickCount64 >= _settingsSaveAt)
@@ -515,18 +513,20 @@ internal sealed partial class MainForm : Form
             PersistSettings();
         }
 
-        if (_state is RunState.Preparing or RunState.Recording or RunState.Playing or RunState.AutoClicking)
+        if (HasActiveAnimation)
         {
             _pulse = (_pulse + 0.06f) % 1f;
             _statusPill.PulsePhase = _pulse;
-            _statusPill.Pulse = true;
-            _recordCard.PulsePhase = _pulse;
-            _autoPulse.PulsePhase = _pulse;
-
-            if (_state == RunState.AutoClicking)
+            if (_state == RunState.Recording && _mode == AppMode.Macro)
             {
-                _autoPulse.Count = _autoClicker.Count;
+                _recordCard.PulsePhase = _pulse;
             }
+
+            if (_state == RunState.AutoClicking && _mode == AppMode.Auto)
+            {
+                _autoPulse.PulsePhase = _pulse;
+            }
+            RefreshShell();
         }
 
         if (_toastUntil != DateTime.MinValue && DateTime.Now >= _toastUntil)
@@ -536,7 +536,10 @@ internal sealed partial class MainForm : Form
             UpdateFooter();
         }
 
-        RefreshShell();
+        if (!HasActiveAnimation && _settingsSaveAt == 0 && _toastUntil == DateTime.MinValue)
+        {
+            _uiTimer.Stop();
+        }
     }
 
     private void SetState(RunState state)
@@ -548,11 +551,9 @@ internal sealed partial class MainForm : Form
 
         _state = state;
         _recordCard.IsRecording = state == RunState.Recording;
-        _autoPulse.Running = state == RunState.AutoClicking;
-
-        if (state != RunState.AutoClicking)
+        if (HasActiveAnimation)
         {
-            _autoPulse.Count = _autoClicker.Count;
+            _uiTimer.Start();
         }
 
         UpdateUiEnabled();
@@ -638,14 +639,6 @@ internal sealed partial class MainForm : Form
             : L.T(
                 $"固定坐标 · ({_autoX.Value}, {_autoY.Value})",
                 $"Fixed position · ({_autoX.Value}, {_autoY.Value})");
-        _autoStatusLabel.Text = _state switch
-        {
-            RunState.AutoClicking => L.T("运行中", "Running"),
-            RunState.Preparing => L.T("准备中", "Preparing"),
-            _ => L.T("就绪", "Ready")
-        };
-        _autoStatusLabel.ForeColor = _state == RunState.AutoClicking ? Theme.Green : Theme.Muted;
-
         UpdateHud(hudText, dot, hudProgress);
         UpdateFooter();
     }
@@ -730,15 +723,18 @@ internal sealed partial class MainForm : Form
         _lastFooterText = text;
         _footerHint.Text = text;
         _footerHint.ForeColor = color;
+        _toolTip.SetToolTip(_footerHint, text);
     }
 
     private void ShowToast(string text, double seconds = 3.5)
     {
         _toastText = text;
         _toastUntil = DateTime.Now.AddSeconds(seconds);
-        _footerHint.Text = text;
-        _footerHint.ForeColor = Theme.TextSoft;
-        _lastFooterText = text;
+        SetFooterText(text, Theme.TextSoft);
+        if (!_closing)
+        {
+            _uiTimer.Start();
+        }
     }
 
     private void UpdateUiEnabled()
@@ -781,7 +777,7 @@ internal sealed partial class MainForm : Form
 
         UpdateCoordinateControls();
         _recordCard.Hint = _unsavedRecording != null && idle
-            ? L.T("录制待保存 · 点击重试，Ctrl+S 另存", "Unsaved recording · click to retry, Ctrl+S to save as")
+            ? L.T("点击重试 · Ctrl+S 另存", "Retry here or Ctrl+S to save as")
             : _state == RunState.Recording
             ? L.T(
                 $"按 {RecordKeyLabel} 或 {StopKeyLabel} 停止",
@@ -847,6 +843,10 @@ internal sealed partial class MainForm : Form
     private void ScheduleSettingsSave()
     {
         _settingsSaveAt = Environment.TickCount64 + 400;
+        if (!_closing)
+        {
+            _uiTimer.Start();
+        }
     }
 
     private bool PersistSettings()

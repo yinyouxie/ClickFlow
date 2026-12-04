@@ -11,10 +11,11 @@ internal class NumberStepper : Control
     private int _step = 1;
     private int _scale = 1;
     private string _suffix = string.Empty;
+    private string _zeroText = "0";
     private bool _hoverLeft;
     private bool _hoverRight;
     private readonly TextBox _editor;
-    private bool _syncing;
+    private bool _editing;
 
     public int Value
     {
@@ -28,7 +29,10 @@ internal class NumberStepper : Control
             }
 
             _value = next;
-            SyncEditor();
+            if (_editing)
+            {
+                _editor.Text = FormatValue();
+            }
             Invalidate();
             ValueChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -40,6 +44,7 @@ internal class NumberStepper : Control
         set
         {
             _min = value;
+            _max = Math.Max(_max, _min);
             if (_value < _min)
             {
                 Value = _min;
@@ -66,14 +71,14 @@ internal class NumberStepper : Control
         set => _step = Math.Max(1, value);
     }
 
-    /// <summary>100 displays 125 as 1.25; 1 keeps the raw integer.</summary>
+    /// <summary>100 displays 125 as 1.25.</summary>
     public int ValueScale
     {
         get => _scale;
         set
         {
             _scale = Math.Max(1, value);
-            SyncEditor();
+            Invalidate();
         }
     }
 
@@ -83,12 +88,19 @@ internal class NumberStepper : Control
         set
         {
             _suffix = value ?? string.Empty;
-            SyncEditor();
             Invalidate();
         }
     }
 
-    public string ZeroText { get; set; } = "0";
+    public string ZeroText
+    {
+        get => _zeroText;
+        set
+        {
+            _zeroText = value ?? string.Empty;
+            Invalidate();
+        }
+    }
 
     public event EventHandler? ValueChanged;
 
@@ -108,6 +120,7 @@ internal class NumberStepper : Control
         Cursor = Cursors.Hand;
         TabStop = true;
         AccessibleRole = AccessibleRole.SpinButton;
+        AccessibleDescription = L.T("按 Enter 编辑数值", "Press Enter to edit the value");
 
         _editor = new TextBox
         {
@@ -115,80 +128,65 @@ internal class NumberStepper : Control
             TextAlign = HorizontalAlignment.Center,
             BackColor = Theme.Field,
             ForeColor = Theme.Text,
-            Font = Theme.BodyBold,
+            Font = Font,
             ShortcutsEnabled = true,
-            MaxLength = 10
+            MaxLength = 10,
+            TabStop = false,
+            Visible = false
         };
         _editor.KeyDown += EditorKeyDown;
-        _editor.GotFocus += (_, _) =>
-        {
-            if (Value == 0 && _editor.Text == ZeroText)
-            {
-                _editor.Text = "0";
-            }
-
-            _editor.SelectAll();
-        };
-        _editor.LostFocus += (_, _) =>
-        {
-            CommitEditor();
-            SyncEditor();
-        };
+        _editor.LostFocus += (_, _) => EndEdit(commit: true);
         Controls.Add(_editor);
-        LayoutEditor();
-        SyncEditor();
     }
 
-    protected override void OnPaintBackground(PaintEventArgs e)
+    private int ButtonWidth => Math.Min(LogicalToDeviceUnits(28),
+        Math.Max(0, (Width - LogicalToDeviceUnits(30)) / 2));
+
+    private Rectangle ValueBounds
     {
-        base.OnPaintBackground(e);
+        get
+        {
+            var inset = ButtonWidth + LogicalToDeviceUnits(2);
+            return new Rectangle(inset, 0, Math.Max(0, Width - 2 * inset), Height);
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var enabled = Enabled;
-        var rect = new RectangleF(0, 0, Width, Height);
-        Theme.FillRounded(
-            e.Graphics,
-            rect,
-            9,
-            enabled ? Theme.Field : Theme.Blend(Theme.Field, Theme.Bg, 0.55));
-        Theme.DrawRounded(
-            e.Graphics,
-            rect,
-            9,
-            ContainsFocus && enabled ? Theme.Alpha(Theme.Blue, 120) : Theme.Border);
+        var radius = LogicalToDeviceUnits(8);
+        var bounds = new RectangleF(0, 0, Width, Height);
+        Theme.FillRounded(e.Graphics, bounds, radius,
+            Enabled ? Theme.Field : Theme.Blend(Theme.Field, Theme.Bg, 0.55));
+        Theme.DrawRounded(e.Graphics, bounds, radius,
+            ContainsFocus && Enabled ? Theme.Alpha(Theme.Blue, 120) : Theme.Border);
 
-        var buttonWidth = 27f;
-        var leftRect = new RectangleF(0, 0, buttonWidth, Height);
-        var rightRect = new RectangleF(Width - buttonWidth, 0, buttonWidth, Height);
+        var buttonWidth = ButtonWidth;
+        DrawStepButton(0, Glyph.Minus, _hoverLeft, Value > Min);
+        DrawStepButton(Width - buttonWidth, Glyph.Plus, _hoverRight, Value < Max);
 
-        if (enabled && _hoverLeft && Value > Min)
+        if (!_editing)
         {
-            Theme.FillRounded(e.Graphics, RectangleF.Inflate(leftRect, -3, -3), 7, Theme.SurfaceHover);
+            TextRenderer.DrawText(e.Graphics, DisplayValue(), Font, ValueBounds,
+                Enabled ? Theme.Text : Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
-        if (enabled && _hoverRight && Value < Max)
+        void DrawStepButton(int left, Glyph glyph, bool hovered, bool canAdjust)
         {
-            Theme.FillRounded(e.Graphics, RectangleF.Inflate(rightRect, -3, -3), 7, Theme.SurfaceHover);
+            var button = new RectangleF(left, 0, buttonWidth, Height);
+            if (Enabled && hovered && canAdjust)
+            {
+                var padding = LogicalToDeviceUnits(3);
+                Theme.FillRounded(e.Graphics, RectangleF.Inflate(button, -padding, -padding),
+                    LogicalToDeviceUnits(6), Theme.SurfaceHover);
+            }
+
+            var size = LogicalToDeviceUnits(12);
+            var icon = new RectangleF(left + (buttonWidth - size) / 2f, (Height - size) / 2f, size, size);
+            Theme.DrawGlyph(e.Graphics, glyph, icon, Enabled && canAdjust ? Theme.Muted : Theme.MutedDim, 1.5f);
         }
-
-        var leftColor = !enabled ? Theme.MutedDim : Value > Min ? Theme.Muted : Theme.MutedDim;
-        var rightColor = !enabled ? Theme.MutedDim : Value < Max ? Theme.Muted : Theme.MutedDim;
-        Theme.DrawGlyph(
-            e.Graphics,
-            Glyph.Minus,
-            new RectangleF(leftRect.Left + 8, (Height - 12) / 2f, 12, 12),
-            leftColor,
-            1.5f);
-        Theme.DrawGlyph(
-            e.Graphics,
-            Glyph.Plus,
-            new RectangleF(rightRect.Left + 7, (Height - 12) / 2f, 12, 12),
-            rightColor,
-            1.5f);
-
     }
 
     protected override void OnResize(EventArgs e)
@@ -197,37 +195,81 @@ internal class NumberStepper : Control
         LayoutEditor();
     }
 
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        LayoutEditor();
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        if (_editor != null)
+        {
+            _editor.Font = Font;
+            LayoutEditor();
+        }
+    }
+
     private void LayoutEditor()
     {
-        if (_editor is null)
+        if (_editor == null)
         {
             return;
         }
 
-        var height = Math.Max(12, Height - 10);
-        _editor.SetBounds(30, 5, Math.Max(18, Width - 60), height);
-        _editor.BackColor = Enabled ? Theme.Field : Theme.Blend(Theme.Field, Theme.Bg, 0.55);
-        _editor.ForeColor = Enabled ? Theme.Text : Theme.MutedDim;
+        var bounds = ValueBounds;
+        var height = _editor.PreferredHeight;
+        _editor.SetBounds(bounds.X, (Height - height) / 2, Math.Max(1, bounds.Width), height);
+    }
+
+    private void BeginEdit()
+    {
+        if (!Enabled || _editing)
+        {
+            return;
+        }
+
+        _editing = true;
+        _editor.AccessibleName = AccessibleName;
+        _editor.BackColor = Theme.Field;
+        _editor.ForeColor = Theme.Text;
+        _editor.Text = FormatValue();
+        LayoutEditor();
+        _editor.Show();
+        _editor.Focus();
+        _editor.SelectAll();
+        Invalidate();
+    }
+
+    private void EndEdit(bool commit)
+    {
+        if (!_editing)
+        {
+            return;
+        }
+
+        _editing = false;
+        if (commit)
+        {
+            CommitEditor();
+        }
+        _editor.Hide();
+        Invalidate();
     }
 
     private void EditorKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.Enter)
+        if (e.KeyCode is Keys.Enter or Keys.Escape)
         {
-            CommitEditor();
-            SyncEditor();
-            e.SuppressKeyPress = true;
-            _editor.SelectAll();
-        }
-        else if (e.KeyCode == Keys.Escape)
-        {
-            SyncEditor();
+            EndEdit(commit: e.KeyCode == Keys.Enter);
+            Focus();
             e.SuppressKeyPress = true;
         }
         else if (e.KeyCode is Keys.Up or Keys.Down)
         {
             Adjust(e.KeyCode == Keys.Up ? Step : -Step);
-            SyncEditor();
+            _editor.SelectAll();
             e.SuppressKeyPress = true;
         }
     }
@@ -235,158 +277,122 @@ internal class NumberStepper : Control
     private void CommitEditor()
     {
         var text = _editor.Text.Trim();
-        if (!string.IsNullOrEmpty(_suffix) &&
-            text.EndsWith(_suffix, StringComparison.OrdinalIgnoreCase))
+        if (_suffix.Length > 0 && text.EndsWith(_suffix, StringComparison.OrdinalIgnoreCase))
         {
             text = text[..^_suffix.Length].Trim();
         }
-
-        if (text == ZeroText && Value == 0)
-        {
-            return;
-        }
-
         text = text.Replace(",", string.Empty).Replace(" ", string.Empty);
-        if (_scale > 1)
+
+        if (_scale == 1)
         {
-            if (double.TryParse(
-                    text,
-                    NumberStyles.Float,
-                    CultureInfo.InvariantCulture,
-                    out var parsed) ||
-                double.TryParse(
-                    text,
-                    NumberStyles.Float,
-                    CultureInfo.CurrentCulture,
-                    out parsed))
+            if (int.TryParse(text, out var integer))
             {
-                Value = (int)Math.Round(parsed * _scale);
+                Value = integer;
             }
-
             return;
         }
 
-        if (int.TryParse(text, out var integer))
+        if ((double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ||
+             double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out parsed)) &&
+            double.IsFinite(parsed))
         {
-            Value = integer;
+            Value = (int)Math.Clamp(Math.Round(parsed * _scale), Min, Max);
         }
     }
 
-    private void SyncEditor()
+    private string DisplayValue()
     {
-        if (_editor == null || _syncing)
+        if (Value == 0 && _zeroText.Length > 0 && _zeroText != "0")
         {
-            return;
+            return _zeroText;
         }
 
-        _syncing = true;
-        var text = Value == 0 && !string.IsNullOrEmpty(ZeroText)
-            ? ZeroText
-            : FormatValue();
-        if (!string.IsNullOrEmpty(_suffix))
-        {
-            text += _suffix == "×" ? _suffix : " " + _suffix;
-        }
-
-        _editor.Text = text;
-        _syncing = false;
+        var value = FormatValue();
+        return _suffix.Length == 0 ? value : _suffix == "×" ? value + _suffix : value + " " + _suffix;
     }
 
-    private string FormatValue()
-    {
-        if (_scale <= 1)
-        {
-            return Value.ToString(CultureInfo.InvariantCulture);
-        }
-
-        return (Value / (double)_scale).ToString("0.##", CultureInfo.InvariantCulture);
-    }
+    private string FormatValue() => _scale == 1
+        ? Value.ToString(CultureInfo.InvariantCulture)
+        : (Value / (double)_scale).ToString("0.##", CultureInfo.InvariantCulture);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (!Enabled)
-        {
-            if (_hoverLeft || _hoverRight)
-            {
-                _hoverLeft = false;
-                _hoverRight = false;
-                Invalidate();
-            }
-
-            return;
-        }
-
-        var left = e.X < 30;
-        var right = e.X > Width - 30;
+        var left = Enabled && e.X < ButtonWidth;
+        var right = Enabled && e.X >= Width - ButtonWidth;
         if (left != _hoverLeft || right != _hoverRight)
         {
             _hoverLeft = left;
             _hoverRight = right;
-            Cursor = Cursors.Hand;
             Invalidate();
         }
-
         base.OnMouseMove(e);
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
-        _hoverLeft = false;
-        _hoverRight = false;
-        Invalidate();
+        if (_hoverLeft || _hoverRight)
+        {
+            _hoverLeft = false;
+            _hoverRight = false;
+            Invalidate();
+        }
         base.OnMouseLeave(e);
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (!Enabled)
+        if (Enabled && e.Button == MouseButtons.Left)
         {
-            return;
-        }
-
-        if (e.Button == MouseButtons.Left)
-        {
-            Focus();
-            if (e.X < 32)
+            if (e.X >= ButtonWidth && e.X < Width - ButtonWidth)
             {
-                Adjust(-Step);
+                BeginEdit();
             }
-            else if (e.X > Width - 32)
+            else
             {
-                Adjust(Step);
+                Focus();
+                Adjust(e.X < Width / 2 ? -Step : Step);
             }
         }
-
         base.OnMouseDown(e);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (Enabled && ContainsFocus)
+        if (Enabled && ContainsFocus && e.Delta != 0)
         {
             Adjust(e.Delta > 0 ? Step : -Step);
-            SyncEditor();
         }
-
         base.OnMouseWheel(e);
     }
 
     protected override void OnEnabledChanged(EventArgs e)
     {
+        if (!Enabled)
+        {
+            EndEdit(commit: true);
+        }
         Cursor = Enabled ? Cursors.Hand : Cursors.Default;
-        _editor.Enabled = Enabled;
         _hoverLeft = false;
         _hoverRight = false;
-        LayoutEditor();
         Invalidate();
         base.OnEnabledChanged(e);
     }
 
-    protected override bool IsInputKey(Keys keyData)
+    protected override void OnGotFocus(EventArgs e)
     {
-        return keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down ||
-               base.IsInputKey(keyData);
+        base.OnGotFocus(e);
+        Invalidate();
     }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Enter ||
+        base.IsInputKey(keyData);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -400,12 +406,16 @@ internal class NumberStepper : Control
             Adjust(-Step);
             e.Handled = true;
         }
-
+        else if (e.KeyCode == Keys.Enter)
+        {
+            BeginEdit();
+            e.SuppressKeyPress = true;
+        }
         base.OnKeyDown(e);
     }
 
     private void Adjust(int amount)
     {
-        Value += amount;
+        Value = (int)Math.Clamp((long)Value + amount, Min, Max);
     }
 }

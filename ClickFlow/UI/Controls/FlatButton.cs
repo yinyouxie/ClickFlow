@@ -126,18 +126,16 @@ internal class FlatButton : Control
         var iconColor = Style == FlatButtonStyle.Solid ? solidText : accent;
         var offset = _pressed ? 1 : 0;
 
-        var hasText = !string.IsNullOrEmpty(Text);
-        var scale = WindowEffects.GetDpiScale(this);
-        var hotkeyWidth = 0;
-        if (!string.IsNullOrEmpty(Hotkey))
-        {
-            var hkSize = TextRenderer.MeasureText(Hotkey, Theme.TinyMono);
-            hotkeyWidth = hkSize.Width + (int)Math.Round(12 * scale);
-        }
+        const TextFormatFlags singleLine = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
+            TextFormatFlags.NoPrefix;
 
         if (IconOnly)
         {
-            var size = Math.Min(22, Math.Min(Width, Height) - 18);
+            var size = Math.Min(LogicalToDeviceUnits(18), Math.Min(Width, Height) - 4);
+            if (size <= 0)
+            {
+                return;
+            }
             var iconRect = new RectangleF(
                 (Width - size) / 2f,
                 (Height - size) / 2f + offset,
@@ -147,25 +145,34 @@ internal class FlatButton : Control
         }
         else
         {
-            var pad = Width < 100 ? 10f : 14f;
-            var iconSize = 17f;
+            var pad = LogicalToDeviceUnits(9);
+            var gap = LogicalToDeviceUnits(6);
+            var iconSize = LogicalToDeviceUnits(16);
+            var labelWidth = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, singleLine).Width;
+            var hotkeyWidth = string.IsNullOrEmpty(Hotkey) ? 0
+                : TextRenderer.MeasureText(e.Graphics, Hotkey, Theme.TinyMono, Size.Empty, singleLine).Width +
+                  LogicalToDeviceUnits(12);
+            var reserved = hotkeyWidth == 0 ? 0 : hotkeyWidth + gap;
+            var showIcon = Icon != Glyph.None &&
+                labelWidth + iconSize + gap + reserved + 2 * pad <= Width;
+            if (labelWidth + reserved + 2 * pad > Width)
+            {
+                hotkeyWidth = 0;
+                reserved = 0;
+                showIcon = Icon != Glyph.None && labelWidth + iconSize + gap + 2 * pad <= Width;
+            }
+
             var x = pad;
-            if (Icon != Glyph.None)
+            if (showIcon)
             {
                 var iconRect = new RectangleF(x, (Height - iconSize) / 2f + offset, iconSize, iconSize);
                 Theme.DrawGlyph(e.Graphics, Icon, iconRect, iconColor, 1.7f);
-                x += iconSize + 8f;
+                x += iconSize + gap;
             }
 
-            var textRight = Width - pad - (hotkeyWidth > 0 ? hotkeyWidth + 8 : 0);
-            var centered = Icon == Glyph.None && hotkeyWidth == 0;
-            var textRect = centered
-                ? new Rectangle(6, 0, Math.Max(0, Width - 12), Height + 1)
-                : new Rectangle(
-                    (int)x,
-                    0,
-                    Math.Max(0, (int)(textRight - x)),
-                    Height + 1);
+            var textRight = Width - pad - reserved;
+            var centered = !showIcon && hotkeyWidth == 0;
+            var textRect = new Rectangle(x, 0, Math.Max(0, textRight - x), Height);
             TextRenderer.DrawText(
                 e.Graphics,
                 Text,
@@ -173,13 +180,11 @@ internal class FlatButton : Control
                 textRect,
                 textColor,
                 (centered ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left) |
-                TextFormatFlags.VerticalCenter |
-                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-                TextFormatFlags.NoPadding);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | singleLine);
 
             if (hotkeyWidth > 0)
             {
-                var hkHeight = 20 * scale;
+                var hkHeight = LogicalToDeviceUnits(20);
                 var hkRect = new RectangleF(
                     Width - pad - hotkeyWidth,
                     (Height - hkHeight) / 2f,
@@ -188,14 +193,14 @@ internal class FlatButton : Control
                 Theme.FillRounded(
                     e.Graphics,
                     hkRect,
-                    6 * scale,
+                    LogicalToDeviceUnits(6),
                     Style == FlatButtonStyle.Solid
                         ? Theme.Alpha(solidText, 35)
                         : Theme.Alpha(Theme.Field, 180));
                 Theme.DrawRounded(
                     e.Graphics,
                     hkRect,
-                    6 * scale,
+                    LogicalToDeviceUnits(6),
                     Style == FlatButtonStyle.Solid
                         ? Theme.Alpha(solidText, 70)
                         : Theme.Border);
@@ -205,8 +210,7 @@ internal class FlatButton : Control
                     Theme.TinyMono,
                     hkRect.ToRectangle(),
                     Style == FlatButtonStyle.Solid ? solidText : Theme.Muted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | singleLine);
             }
         }
     }

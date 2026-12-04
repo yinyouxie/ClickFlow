@@ -93,10 +93,7 @@ internal sealed partial class MainForm
             ? L.T("本地保存", "Saved locally")
             : L.T($"{bytes} · 本地保存", $"{bytes} · saved locally");
         _historyEmpty.Visible = entries.Count == 0;
-        if (_historyEmpty.Visible)
-        {
-            _historyEmpty.BringToFront();
-        }
+        _historyFlow.Visible = entries.Count > 0;
 
         var selected = _historyCards.Find(card => string.Equals(
             card.Entry.FileName, previousFile, StringComparison.OrdinalIgnoreCase));
