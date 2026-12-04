@@ -51,7 +51,6 @@ internal sealed partial class MainForm
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
         BackColor = Theme.Bg;
-        BackgroundImageLayout = ImageLayout.Stretch;
         ForeColor = Theme.Text;
         Font = Theme.Body;
         Text = "轻录 ClickFlow";
@@ -59,6 +58,7 @@ internal sealed partial class MainForm
         MinimumSize = new Size(860, 540);
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw, true);
         KeyPreview = true;
         AllowDrop = true;
 
@@ -228,6 +228,7 @@ internal sealed partial class MainForm
         var actions = LayoutGrid(2, 1);
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
         actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
+        actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _playButton = new FlatButton
         {
             Text = "回放选中",
@@ -346,6 +347,7 @@ internal sealed partial class MainForm
         var coordinates = LayoutGrid(5, 1);
         coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 18));
         coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        coordinates.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 8));
         coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 18));
         coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));

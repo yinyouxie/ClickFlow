@@ -57,7 +57,9 @@ internal sealed partial class MainForm : Form
     private bool _closing;
     private bool _closeAfterSave;
     private long _settingsSaveAt;
-    private Image? _backdrop;
+    private readonly BufferedGraphicsContext _backdropContext = new();
+    private BufferedGraphics? _backdrop;
+    private Size _backdropSize;
 
     private bool _hotkeyRecord;
     private bool _hotkeyPlay;
@@ -83,7 +85,6 @@ internal sealed partial class MainForm : Form
         Theme.Apply(Theme.Resolve(_settings.ThemeId, _settings.CustomThemeArgb));
         BuildUi();
         L.Apply(this);
-        UpdateBackdrop();
         WireEvents();
         ApplySettingsToUi();
 
@@ -141,30 +142,32 @@ internal sealed partial class MainForm : Form
         RegisterHotkeys();
     }
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        var bounds = ClientRectangle;
+        if (_closing || !Theme.HasGradient || bounds.Width < 2 || bounds.Height < 2)
+        {
+            base.OnPaintBackground(e);
+            return;
+        }
+
+        if (_backdrop == null || _backdropSize != bounds.Size)
+        {
+            UpdateBackdrop();
+            _backdropContext.MaximumBuffer = bounds.Size;
+            _backdrop = _backdropContext.Allocate(e.Graphics, bounds);
+            _backdropSize = bounds.Size;
+            Theme.PaintBackdrop(_backdrop.Graphics, bounds);
+        }
+
+        // The target clips the device-sized background when transparent children repaint.
+        _backdrop.Render(e.Graphics);
+    }
+
     private void UpdateBackdrop()
     {
-        // BackgroundImageLayout scales the same gradient as the window is resized.
-        var next = Theme.CreateBackdrop(new Size(640, 420));
-        var previous = _backdrop;
-        _backdrop = next;
-        BackgroundImage = next;
-        if (previous != null && !ReferenceEquals(previous, next))
-        {
-            if (IsHandleCreated && !IsDisposed)
-            {
-                BeginInvoke(new Action(() =>
-                {
-                    if (!ReferenceEquals(BackgroundImage, previous))
-                    {
-                        previous.Dispose();
-                    }
-                }));
-            }
-            else
-            {
-                previous.Dispose();
-            }
-        }
+        _backdrop?.Dispose();
+        _backdrop = null;
     }
 
     protected override void OnHandleDestroyed(EventArgs e)
@@ -266,9 +269,8 @@ internal sealed partial class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        BackgroundImage = null;
-        _backdrop?.Dispose();
-        _backdrop = null;
+        UpdateBackdrop();
+        _backdropContext.Dispose();
         _inputGuard.Dispose();
         _hud?.Dispose();
         _toolTip.Dispose();
