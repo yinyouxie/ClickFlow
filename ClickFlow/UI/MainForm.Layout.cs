@@ -1,3 +1,4 @@
+using ClickFlow.Core;
 using ClickFlow.UI.Controls;
 
 namespace ClickFlow.UI;
@@ -5,17 +6,13 @@ namespace ClickFlow.UI;
 internal sealed partial class MainForm
 {
     private TableLayoutPanel _root = null!;
-    private Panel _header = null!;
+    private Panel _pageHost = null!;
+    private TableLayoutPanel _macroPage = null!;
+    private TableLayoutPanel _autoPage = null!;
     private SegmentedControl _nav = null!;
     private StatusPill _statusPill = null!;
     private FlatButton _helpButton = null!;
     private FlatButton _settingsButton = null!;
-    private TableLayoutPanel _body = null!;
-    private TableLayoutPanel _leftMacro = null!;
-    private TableLayoutPanel _leftAuto = null!;
-    private TableLayoutPanel _rightMacro = null!;
-    private RoundedPanel _rightAuto = null!;
-    private Panel _footer = null!;
 
     private RecordCard _recordCard = null!;
     private FlatButton _playButton = null!;
@@ -33,7 +30,6 @@ internal sealed partial class MainForm
     private FlatButton _folderButton = null!;
     private Label _stopHintLabel = null!;
     private Label _captureHintLabel = null!;
-    private Label _autoTipLabel = null!;
     private Label _autoFooterHint = null!;
 
     private SegmentedControl _autoPositionSeg = null!;
@@ -47,10 +43,7 @@ internal sealed partial class MainForm
     private FlatButton _autoStartButton = null!;
     private FlatButton _autoStopButton = null!;
     private AutoPulseView _autoPulse = null!;
-    private Label _autoStatusLabel = null!;
-
     private Label _footerHint = null!;
-    private Label _footerVersion = null!;
 
     private void BuildUi()
     {
@@ -58,198 +51,184 @@ internal sealed partial class MainForm
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
         BackColor = Theme.Bg;
-        BackgroundImageLayout = ImageLayout.Stretch;
         ForeColor = Theme.Text;
         Font = Theme.Body;
         Text = "轻录 ClickFlow";
         ClientSize = new Size(1220, 800);
-        MinimumSize = new Size(1020, 640);
+        MinimumSize = new Size(860, 540);
         StartPosition = FormStartPosition.CenterScreen;
         DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw, true);
         KeyPreview = true;
         AllowDrop = true;
-        Padding = new Padding(0);
 
-        _root = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 3,
-            Padding = new Padding(24, 8, 24, 6)
-        };
-        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+        _root = LayoutGrid(1, 3);
+        _root.Padding = new Padding(24, 8, 24, 6);
+        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60));
         _root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
 
-        _header = BuildHeader();
-        _body = new TableLayoutPanel
+        _pageHost = new Panel
         {
             Dock = DockStyle.Fill,
             BackColor = Color.Transparent,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0, 4, 0, 6)
+            Margin = new Padding(0, 8, 0, 6)
         };
-        _body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 332));
-        _body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _macroPage = BuildPage(BuildLeftMacro(), BuildRightMacro());
+        _autoPage = BuildPage(BuildLeftAuto(), BuildRightAuto());
+        _autoPage.Visible = false;
+        _pageHost.Controls.Add(_macroPage);
+        _pageHost.Controls.Add(_autoPage);
+        _pageHost.ClientSizeChanged += (_, _) => SizePages();
 
-        _leftMacro = BuildLeftMacro();
-        _leftAuto = BuildLeftAuto();
-        _rightMacro = BuildRightMacro();
-        _rightAuto = BuildRightAuto();
-
-        _leftMacro.Margin = new Padding(0, 0, 18, 0);
-        _leftAuto.Margin = new Padding(0, 0, 18, 0);
-
-        _body.Controls.Add(_leftMacro, 0, 0);
-        _body.Controls.Add(_leftAuto, 0, 0);
-        _body.Controls.Add(_rightMacro, 1, 0);
-        _body.Controls.Add(_rightAuto, 1, 0);
-
-        _footer = BuildFooter();
-
-        _root.Controls.Add(_header, 0, 0);
-        _root.Controls.Add(_body, 0, 1);
-        _root.Controls.Add(_footer, 0, 2);
+        _root.Controls.Add(BuildHeader(), 0, 0);
+        _root.Controls.Add(_pageHost, 0, 1);
+        _root.Controls.Add(BuildFooter(), 0, 2);
         Controls.Add(_root);
-
-        _leftAuto.Visible = false;
-        _rightAuto.Visible = false;
-        _rightMacro.Visible = true;
-        _leftMacro.Visible = true;
-
         ResumeLayout(true);
+        SizePages();
     }
 
-    private Panel BuildHeader()
+    private TableLayoutPanel BuildHeader()
     {
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0) };
+        var header = LayoutGrid(3, 2);
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
 
-        var logo = new LogoMark { Location = new Point(0, 7), Size = new Size(42, 42) };
-        var title = new Label
+        var brand = LayoutGrid(2, 2);
+        brand.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 54));
+        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 46));
+        var logo = new LogoMark
         {
-            Text = "轻录",
-            Font = new Font("Microsoft YaHei UI", 15.5F, FontStyle.Bold, GraphicsUnit.Point),
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(53, 1)
+            Anchor = AnchorStyles.Left,
+            Size = new Size(42, 42),
+            Margin = new Padding(0, 0, 12, 0)
         };
-        var subtitle = new Label
-        {
-            Text = "ClickFlow  ·  把重复操作录一次",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(55, 32)
-        };
+        brand.Controls.Add(logo, 0, 0);
+        brand.SetRowSpan(logo, 2);
+        brand.Controls.Add(UiLabel("轻录", Theme.Hero, Theme.Text, ContentAlignment.BottomLeft), 1, 0);
+        brand.Controls.Add(UiLabel("ClickFlow  ·  把重复操作录一次", Theme.BodySmall, Theme.Muted,
+            ContentAlignment.TopLeft), 1, 1);
 
         _nav = new SegmentedControl
         {
             Items = new[] { "宏录制", "自动连点" },
-            SelectedIndex = 0,
             Size = new Size(208, 36),
+            Anchor = AnchorStyles.None,
+            Margin = new Padding(8, 0, 8, 0),
             AccentColor = Theme.Blue,
             SelectedTextColor = Theme.Text,
             ShowAccentBar = true,
-            Font = Theme.BodyBold
+            Font = Theme.BodyBold,
+            AccessibleName = L.T("页面", "Pages")
         };
 
+        var toolbar = LayoutGrid(3, 1);
+        toolbar.Dock = DockStyle.None;
+        toolbar.Anchor = AnchorStyles.Right;
+        toolbar.AutoSize = true;
+        toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _statusPill = new StatusPill
         {
             Size = new Size(160, 30),
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0, 0, 8, 0),
             AutoWidth = false,
             Text = "待机",
             DotColor = Theme.Green
         };
-
         _settingsButton = new FlatButton
         {
-            Text = string.Empty,
             Icon = Glyph.Settings,
             Style = FlatButtonStyle.Ghost,
             Size = new Size(34, 34),
-            Radius = 9
+            Margin = new Padding(0, 0, 6, 0),
+            Radius = 9,
+            AccessibleName = L.T("设置", "Settings")
         };
-
         _helpButton = new FlatButton
         {
-            Text = string.Empty,
             Icon = Glyph.Help,
             Style = FlatButtonStyle.Ghost,
             Size = new Size(34, 34),
-            Radius = 9
+            Margin = new Padding(0),
+            Radius = 9,
+            AccessibleName = L.T("使用帮助", "Help")
         };
+        toolbar.Controls.Add(_statusPill, 0, 0);
+        toolbar.Controls.Add(_settingsButton, 1, 0);
+        toolbar.Controls.Add(_helpButton, 2, 0);
 
-        var divider = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 1,
-            BackColor = Theme.BorderSoft
-        };
-
-        header.Controls.Add(logo);
-        header.Controls.Add(title);
-        header.Controls.Add(subtitle);
-        header.Controls.Add(_nav);
-        header.Controls.Add(_statusPill);
-        header.Controls.Add(_settingsButton);
-        header.Controls.Add(_helpButton);
-        header.Controls.Add(divider);
-
-        header.Resize += (_, _) => LayoutHeader();
+        header.Controls.Add(brand, 0, 0);
+        header.Controls.Add(_nav, 1, 0);
+        header.Controls.Add(toolbar, 2, 0);
+        var divider = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = Theme.BorderSoft };
+        header.Controls.Add(divider, 0, 1);
+        header.SetColumnSpan(divider, 3);
         return header;
     }
 
-    private void LayoutHeader()
+    private static TableLayoutPanel BuildPage(TableLayoutPanel sidebar, Control main)
     {
-        if (_header.Width <= 0)
-        {
-            return;
-        }
+        var page = LayoutGrid(2, 1);
+        page.Dock = DockStyle.None;
+        page.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 332));
+        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        _nav.Left = Math.Max(310, (_header.Width - _nav.Width) / 2);
-        _nav.Top = 14;
-        _helpButton.Left = _header.Width - _helpButton.Width;
-        _helpButton.Top = 14;
-        _settingsButton.Left = _helpButton.Left - _settingsButton.Width - 8;
-        _settingsButton.Top = 14;
-        _statusPill.Left = _settingsButton.Left - _statusPill.Width - 12;
-        _statusPill.Top = 17;
+        // A short window scrolls the settings column at its natural height.
+        var scroll = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0, 0, 18, 0),
+            BackColor = Color.Transparent,
+            AutoScroll = true
+        };
+        sidebar.Dock = DockStyle.Top;
+        scroll.Controls.Add(sidebar);
+        main.Dock = DockStyle.Fill;
+        main.Margin = new Padding(0);
+        page.Controls.Add(scroll, 0, 0);
+        page.Controls.Add(main, 1, 0);
+        return page;
+    }
+
+    private void SizePages()
+    {
+        var bounds = _pageHost.ClientRectangle;
+        _macroPage.Bounds = bounds;
+        _autoPage.Bounds = bounds;
+    }
+
+    private static void CreatePageHandles(Control page)
+    {
+        _ = page.Handle;
+        foreach (Control child in page.Controls)
+        {
+            if (child is not TextBoxBase)
+            {
+                CreatePageHandles(child);
+            }
+        }
     }
 
     private TableLayoutPanel BuildLeftMacro()
     {
-        var panel = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 5
-        };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 108));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 16));
-        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var panel = SidebarGrid(86, 8, 42, 10, 236);
+        _recordCard = new RecordCard { Dock = DockStyle.Fill, Margin = new Padding(0) };
 
-        _recordCard = new RecordCard { Dock = DockStyle.Fill };
-
-        var actions = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0)
-        };
-        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
-        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
-
+        var actions = LayoutGrid(2, 1);
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
+        actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _playButton = new FlatButton
         {
             Text = "回放选中",
@@ -272,100 +251,32 @@ internal sealed partial class MainForm
         actions.Controls.Add(_playButton, 0, 0);
         actions.Controls.Add(_stopButton, 1, 0);
 
-        var settings = BuildSettingsCard();
-
         panel.Controls.Add(_recordCard, 0, 0);
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 1);
         panel.Controls.Add(actions, 0, 2);
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 3);
-        panel.Controls.Add(settings, 0, 4);
+        panel.Controls.Add(BuildSettingsCard(), 0, 4);
         return panel;
     }
 
     private RoundedPanel BuildSettingsCard()
     {
-        var card = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(16, 14, 16, 14),
-            Radius = 16,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft
-        };
-
-        var table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 10,
-            Margin = new Padding(0)
-        };
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 6));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 8));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
-
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-        var headerTitle = new Label
-        {
-            Text = "回放设置",
-            Font = Theme.LabelBold,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(0, 2)
-        };
-        var headerHint = new Label
-        {
-            Text = "F3 急停",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
-        };
-        _stopHintLabel = headerHint;
-        header.Controls.Add(headerTitle);
-        header.Controls.Add(headerHint);
-        header.Resize += (_, _) => headerHint.Location = new Point(header.Width - headerHint.Width, 3);
+        var card = ContentCard();
+        var table = FieldGrid(22, 34, 34, 34, 24, 24, 40);
+        AddSpanningRow(table, SectionHeader("回放设置", "F3 急停", out _stopHintLabel), 0);
 
         _speedStepper = new NumberStepper
         {
-            Min = 25,
-            Max = 400,
-            Step = 25,
-            ValueScale = 100,
-            Value = 100,
-            Suffix = "×",
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 4)
+            Min = 25, Max = 400, Step = 25, ValueScale = 100, Value = 100, Suffix = "×"
         };
         _delaySeg = new SegmentedControl
         {
             Items = new[] { "关闭", "3 秒", "5 秒" },
             SelectedIndex = 1,
             AccentColor = Theme.Blue,
-            SelectedTextColor = Theme.Text,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 4),
             Font = Theme.BodySmall
         };
         _loopStepper = new NumberStepper
         {
-            Min = 1,
-            Max = 999,
-            Step = 1,
-            Value = 1,
-            Suffix = "次",
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 4)
+            Min = 1, Max = 999, Value = 1, Suffix = L.T("次", "×")
         };
 
         _recordMovesCheck = new ModernCheckBox
@@ -373,6 +284,7 @@ internal sealed partial class MainForm
             Text = "录制鼠标移动轨迹",
             Checked = true,
             Dock = DockStyle.Fill,
+            Margin = new Padding(0),
             AccentColor = Theme.Green
         };
         _restoreCursorCheck = new ModernCheckBox
@@ -380,170 +292,80 @@ internal sealed partial class MainForm
             Text = "回放后恢复鼠标位置",
             Checked = true,
             Dock = DockStyle.Fill,
+            Margin = new Padding(0),
             AccentColor = Theme.Green
         };
 
-        var speedRow = SettingRow("回放速度", _speedStepper);
-        var delayRow = SettingRow("准备时间", _delaySeg);
-        var loopRow = SettingRow("循环次数", _loopStepper);
+        AddField(table, 1, "回放速度", _speedStepper);
+        AddField(table, 2, "准备时间", _delaySeg);
+        AddField(table, 3, "循环次数", _loopStepper);
+        AddSpanningRow(table, _recordMovesCheck, 4);
+        AddSpanningRow(table, _restoreCursorCheck, 5);
 
-        var tip = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Radius = 10,
-            FillColor = Theme.Field,
-            BorderColor = Theme.BorderSoft,
-            Padding = new Padding(10, 7, 10, 7),
-            Margin = new Padding(0, 4, 0, 0)
-        };
-        var tipText = new Label
-        {
-            Text = "回放按原始时间轴进行，速度按 0.25× 步进（0.25–4×）。\n停止时会自动松开所有按住的键。",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill,
-            AutoSize = false
-        };
-        tip.Controls.Add(tipText);
-
-        table.Controls.Add(header, 0, 0);
-        table.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 1);
-        table.Controls.Add(speedRow, 0, 2);
-        table.Controls.Add(delayRow, 0, 3);
-        table.Controls.Add(loopRow, 0, 4);
-        table.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 5);
-        table.Controls.Add(_recordMovesCheck, 0, 6);
-        table.Controls.Add(_restoreCursorCheck, 0, 7);
-        table.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 8);
-        table.Controls.Add(tip, 0, 9);
-
+        var tip = NoteCard(L.T(
+            "停止回放会自动松开按住的键。",
+            "Held keys are released when playback stops."));
+        tip.Margin = new Padding(0, 4, 0, 0);
+        AddSpanningRow(table, tip, 6);
         card.Controls.Add(table);
         return card;
     }
 
     private TableLayoutPanel BuildLeftAuto()
     {
-        var panel = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 5,
-            AutoScroll = true
-        };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 210));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 12));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 268));
-        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        var panel = SidebarGrid(144, 10, 190, 8, 32);
+        panel.Controls.Add(BuildAutoPositionCard(), 0, 0);
+        panel.Controls.Add(BuildAutoParametersCard(), 0, 2);
+        panel.Controls.Add(NoteCard(L.T(
+            "次数输入 0 时持续连点，直到手动停止。",
+            "0 clicks = unlimited until stopped.")), 0, 4);
+        return panel;
+    }
 
-        var positionCard = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(16, 14, 16, 14),
-            Radius = 16,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft
-        };
-        var positionTable = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 4
-        };
-        positionTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        positionTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        positionTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        positionTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var positionHeader = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-        var positionTitle = new Label
-        {
-            Text = "点击位置",
-            Font = Theme.LabelBold,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(0, 2)
-        };
-        var positionHint = new Label
-        {
-            Text = "F5 取坐标",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
-        };
-        _captureHintLabel = positionHint;
-        positionHeader.Controls.Add(positionTitle);
-        positionHeader.Controls.Add(positionHint);
-        positionHeader.Resize += (_, _) => positionHint.Location = new Point(positionHeader.Width - positionHint.Width, 3);
+    private RoundedPanel BuildAutoPositionCard()
+    {
+        var card = ContentCard();
+        var position = LayoutGrid(1, 5);
+        position.BackColor = Theme.Surface;
+        position.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        position.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        position.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        position.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        position.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        position.Controls.Add(SectionHeader("点击位置", "F5 取坐标", out _captureHintLabel), 0, 0);
 
         _autoPositionSeg = new SegmentedControl
         {
             Items = new[] { "当前鼠标位置", "固定坐标" },
-            SelectedIndex = 0,
             AccentColor = Theme.Green,
-            SelectedTextColor = Theme.Text,
             Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 4),
+            Margin = new Padding(0, 3, 0, 3),
             Font = Theme.BodySmall
         };
+        position.Controls.Add(_autoPositionSeg, 0, 1);
 
-        var xyRow = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 4,
-            RowCount = 1,
-            Margin = new Padding(0, 2, 0, 2)
-        };
-        xyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 22));
-        xyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        xyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 22));
-        xyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        var xLabel = new Label
-        {
-            Text = "X",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Font = Theme.BodySmall
-        };
-        var yLabel = new Label
-        {
-            Text = "Y",
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Font = Theme.BodySmall
-        };
+        var coordinates = LayoutGrid(5, 1);
+        coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 18));
+        coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        coordinates.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 8));
+        coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 18));
+        coordinates.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         _autoX = new NumberStepper
         {
-            Min = -10000,
-            Max = 10000,
-            Step = 1,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 2, 8, 2)
+            Min = -10000, Max = 10000, Dock = DockStyle.Fill,
+            Margin = new Padding(0, 3, 0, 3), AccessibleName = "X"
         };
         _autoY = new NumberStepper
         {
-            Min = -10000,
-            Max = 10000,
-            Step = 1,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 2, 0, 2)
+            Min = -10000, Max = 10000, Dock = DockStyle.Fill,
+            Margin = new Padding(0, 3, 0, 3), AccessibleName = "Y"
         };
-        xyRow.Controls.Add(xLabel, 0, 0);
-        xyRow.Controls.Add(_autoX, 1, 0);
-        xyRow.Controls.Add(yLabel, 2, 0);
-        xyRow.Controls.Add(_autoY, 3, 0);
+        coordinates.Controls.Add(UiLabel("X", Theme.BodySmall, Theme.Muted), 0, 0);
+        coordinates.Controls.Add(_autoX, 1, 0);
+        coordinates.Controls.Add(UiLabel("Y", Theme.BodySmall, Theme.Muted), 3, 0);
+        coordinates.Controls.Add(_autoY, 4, 0);
+        position.Controls.Add(coordinates, 0, 2);
 
         _captureButton = new FlatButton
         {
@@ -551,171 +373,66 @@ internal sealed partial class MainForm
             Icon = Glyph.Crosshair,
             Style = FlatButtonStyle.Ghost,
             Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 0),
+            Margin = new Padding(0, 3, 0, 0),
             Font = Theme.BodySmall
         };
+        position.Controls.Add(_captureButton, 0, 3);
+        card.Controls.Add(position);
+        return card;
+    }
 
-        positionTable.Controls.Add(positionHeader, 0, 0);
-        positionTable.Controls.Add(_autoPositionSeg, 0, 1);
-        positionTable.Controls.Add(xyRow, 0, 2);
-        positionTable.Controls.Add(_captureButton, 0, 3);
-        positionCard.Controls.Add(positionTable);
-
-        var settingsCard = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(16, 14, 16, 14),
-            Radius = 16,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft
-        };
-        var settingsTable = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 5
-        };
-        settingsTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        settingsTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        settingsTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        settingsTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        settingsTable.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-
-        var settingsHeader = new Label
-        {
-            Text = "连点参数",
-            Font = Theme.LabelBold,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill
-        };
+    private RoundedPanel BuildAutoParametersCard()
+    {
+        var card = ContentCard();
+        var table = FieldGrid(22, 36, 36, 36, 36);
+        AddSpanningRow(table, UiLabel("连点参数", Theme.LabelBold, Theme.Text), 0);
 
         _autoButtonSeg = new SegmentedControl
         {
             Items = new[] { "左键", "右键", "中键" },
-            SelectedIndex = 0,
             AccentColor = Theme.Green,
-            SelectedTextColor = Theme.Text,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 5, 0, 5),
             Font = Theme.BodySmall
         };
-        _autoInterval = new NumberStepper
-        {
-            Min = 10,
-            Max = 60000,
-            Step = 10,
-            Value = 100,
-            Suffix = "ms",
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 5, 0, 5)
-        };
-        _autoCount = new NumberStepper
-        {
-            Min = 0,
-            Max = 999999,
-            Step = 1,
-            Value = 0,
-            Suffix = "次",
-            ZeroText = "∞",
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 5, 0, 5)
-        };
-        _autoJitter = new NumberStepper
-        {
-            Min = 0,
-            Max = 50,
-            Step = 1,
-            Value = 0,
-            Suffix = "px",
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 5, 0, 5)
-        };
+        _autoInterval = new NumberStepper { Min = 10, Max = 60000, Step = 10, Value = 100, Suffix = "ms" };
+        _autoCount = new NumberStepper { Max = 999999, Suffix = L.T("次", "×"), ZeroText = "∞" };
+        _autoJitter = new NumberStepper { Max = 50, Suffix = "px" };
 
-        settingsTable.Controls.Add(settingsHeader, 0, 0);
-        settingsTable.Controls.Add(SettingRow("鼠标键", _autoButtonSeg), 0, 1);
-        settingsTable.Controls.Add(SettingRow("点击间隔", _autoInterval), 0, 2);
-        settingsTable.Controls.Add(SettingRow("点击次数", _autoCount), 0, 3);
-        settingsTable.Controls.Add(SettingRow("随机偏移", _autoJitter), 0, 4);
-        settingsCard.Controls.Add(settingsTable);
-
-        var tip = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Radius = 12,
-            FillColor = Theme.Field,
-            BorderColor = Theme.BorderSoft,
-            Padding = new Padding(12, 8, 12, 8)
-        };
-        _autoTipLabel = new Label
-        {
-            Text = "F4 开始 / 停止连点  ·  F5 捕获当前坐标  ·  F3 急停\n次数设为 0 时持续点击，直到手动停止。",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill,
-            AutoSize = false
-        };
-        tip.Controls.Add(_autoTipLabel);
-
-        panel.Controls.Add(positionCard, 0, 0);
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 1);
-        panel.Controls.Add(settingsCard, 0, 2);
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 3);
-        panel.Controls.Add(tip, 0, 4);
-        return panel;
+        AddField(table, 1, "鼠标键", _autoButtonSeg);
+        AddField(table, 2, "点击间隔", _autoInterval);
+        AddField(table, 3, "点击次数", _autoCount);
+        AddField(table, 4, "随机偏移", _autoJitter);
+        card.Controls.Add(table);
+        return card;
     }
 
     private TableLayoutPanel BuildRightMacro()
     {
-        var panel = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 3
-        };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+        var panel = LayoutGrid(1, 2);
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var toolbar = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-        var title = new Label
-        {
-            Text = "录制历史",
-            Font = Theme.Heading,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(0, 6)
-        };
-        _historyCount = new Label
-        {
-            Text = "0 条",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(90, 13)
-        };
-        _historySize = new Label
-        {
-            Text = "本地保存",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(145, 13)
-        };
+        var toolbar = LayoutGrid(5, 1);
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var title = UiLabel("录制历史", Theme.Heading, Theme.Text, autoWidth: true);
+        title.Margin = new Padding(0, 0, 10, 4);
+        _historyCount = UiLabel("0 条", Theme.BodySmall, Theme.Muted, autoWidth: true);
+        _historyCount.Margin = new Padding(0, 0, 10, 4);
+        _historySize = UiLabel("本地保存", Theme.BodySmall, Theme.MutedDim);
+        _historySize.Margin = new Padding(0, 0, 10, 4);
 
         _importButton = new FlatButton
         {
             Text = "导入",
             Icon = Glyph.Open,
             Style = FlatButtonStyle.Ghost,
-            Size = new Size(76, 32),
+            Size = new Size(82, 32),
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0, 0, 4, 4),
             Font = Theme.BodySmall
         };
         _folderButton = new FlatButton
@@ -723,130 +440,58 @@ internal sealed partial class MainForm
             Text = "文件夹",
             Icon = Glyph.Open,
             Style = FlatButtonStyle.Ghost,
-            Size = new Size(84, 32),
+            Size = new Size(86, 32),
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0, 0, 0, 4),
             Font = Theme.BodySmall
         };
+        toolbar.Controls.Add(title, 0, 0);
+        toolbar.Controls.Add(_historyCount, 1, 0);
+        toolbar.Controls.Add(_historySize, 2, 0);
+        toolbar.Controls.Add(_importButton, 3, 0);
+        toolbar.Controls.Add(_folderButton, 4, 0);
 
-        toolbar.Controls.Add(title);
-        toolbar.Controls.Add(_historyCount);
-        toolbar.Controls.Add(_historySize);
-        toolbar.Controls.Add(_importButton);
-        toolbar.Controls.Add(_folderButton);
-        toolbar.Resize += (_, _) =>
-        {
-            _folderButton.Location = new Point(toolbar.Width - _folderButton.Width, 4);
-            _importButton.Location = new Point(_folderButton.Left - _importButton.Width - 4, 4);
-            _historySize.Left = Math.Min(_historySize.Left, _importButton.Left - _historySize.Width - 16);
-        };
-
-        var historyCard = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Radius = 16,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft,
-            Padding = new Padding(8, 8, 4, 8)
-        };
-
+        var history = ContentCard();
+        history.Padding = new Padding(8);
         _historyFlow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoScroll = true,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
-            BackColor = Color.Transparent,
-            Padding = new Padding(4, 2, 8, 2),
+            BackColor = Theme.Surface,
+            Visible = false,
+            Padding = new Padding(4, 2, 6, 2),
             Margin = new Padding(0)
         };
-        _historyEmpty = new Label
-        {
-            Dock = DockStyle.Fill,
-            Text = "还没有录制记录\n\n按 F1 开始录制，停止后会自动保存在这里",
-            Font = Theme.Body,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            TextAlign = ContentAlignment.MiddleCenter
-        };
-
-        historyCard.Controls.Add(_historyFlow);
-        historyCard.Controls.Add(_historyEmpty);
-        _historyEmpty.BringToFront();
+        _historyEmpty = UiLabel("还没有录制记录\n\n按 F1 开始录制，停止后会自动保存在这里",
+            Theme.Body, Theme.Muted, ContentAlignment.MiddleCenter);
+        _historyEmpty.BackColor = Theme.Surface;
+        _historyEmpty.AutoEllipsis = false;
+        history.Controls.Add(_historyFlow);
+        history.Controls.Add(_historyEmpty);
 
         panel.Controls.Add(toolbar, 0, 0);
-        panel.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent }, 0, 1);
-        panel.Controls.Add(historyCard, 0, 2);
+        panel.Controls.Add(history, 0, 1);
         return panel;
     }
 
     private RoundedPanel BuildRightAuto()
     {
-        var card = new RoundedPanel
-        {
-            Dock = DockStyle.Fill,
-            Radius = 16,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft,
-            Padding = new Padding(24, 18, 24, 20)
-        };
-        var table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 3
-        };
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        var card = ContentCard();
+        card.Padding = new Padding(22, 16, 22, 16);
+        var table = LayoutGrid(1, 3);
+        table.BackColor = Theme.Surface;
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));
+        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
 
-        var header = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent };
-        var title = new Label
-        {
-            Text = "自动连点",
-            Font = Theme.Hero,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(0, 4)
-        };
-        var subtitle = new Label
-        {
-            Text = "把重复点击交给轻录",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(142, 12)
-        };
-        _autoStatusLabel = new Label
-        {
-            Text = "就绪",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
-        };
-        header.Controls.Add(title);
-        header.Controls.Add(subtitle);
-        header.Controls.Add(_autoStatusLabel);
-        header.Resize += (_, _) => _autoStatusLabel.Location =
-            new Point(header.Width - _autoStatusLabel.Width, 15);
-
-        _autoPulse = new AutoPulseView { Dock = DockStyle.Fill };
-
-        var bottom = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 2,
-            RowCount = 2,
-            Margin = new Padding(0)
-        };
+        _autoPulse = new AutoPulseView { Dock = DockStyle.Fill, Margin = new Padding(0) };
+        var bottom = LayoutGrid(2, 2);
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-        bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         _autoStartButton = new FlatButton
         {
@@ -867,114 +512,148 @@ internal sealed partial class MainForm
             Dock = DockStyle.Fill,
             Margin = new Padding(5, 0, 0, 0)
         };
-        _autoFooterHint = new Label
-        {
-            Text = "连点开始前会短暂准备，让目标窗口获得焦点；F3 可随时停止。",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter
-        };
+        _autoFooterHint = UiLabel(string.Empty, Theme.BodySmall, Theme.Muted,
+            ContentAlignment.MiddleCenter);
+        _autoFooterHint.AutoEllipsis = false;
+        _autoFooterHint.Margin = new Padding(6, 4, 6, 0);
         bottom.Controls.Add(_autoStartButton, 0, 0);
         bottom.Controls.Add(_autoStopButton, 1, 0);
-        bottom.Controls.Add(_autoFooterHint, 0, 1);
-        bottom.SetColumnSpan(_autoFooterHint, 2);
+        AddSpanningRow(bottom, _autoFooterHint, 1);
 
-        table.Controls.Add(header, 0, 0);
+        table.Controls.Add(UiLabel("自动连点", Theme.Hero, Theme.Text), 0, 0);
         table.Controls.Add(_autoPulse, 0, 1);
         table.Controls.Add(bottom, 0, 2);
         card.Controls.Add(table);
         return card;
     }
 
-    private Panel BuildFooter()
+    private TableLayoutPanel BuildFooter()
     {
-        var footer = new Panel { Dock = DockStyle.Fill, BackColor = Color.Transparent, Margin = new Padding(0) };
-        footer.Paint += (_, e) =>
-        {
-            using var pen = new Pen(Theme.BorderSoft, 1);
-            e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
-        };
+        var footer = LayoutGrid(4, 2);
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
+        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var divider = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = Theme.BorderSoft };
+        footer.Controls.Add(divider, 0, 0);
+        footer.SetColumnSpan(divider, 4);
 
-        var dot = new Label
-        {
-            Text = "●",
-            Font = new Font("Microsoft YaHei UI", 7F, FontStyle.Regular, GraphicsUnit.Point),
-            ForeColor = Theme.Green,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(0, 9)
-        };
-        var privacy = new Label
-        {
-            Text = "本地运行 · 不上传数据",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(15, 7)
-        };
-        _footerHint = new Label
-        {
-            Text = "按 F1 开始录制",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = false,
-            Height = 18,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Location = new Point(210, 7)
-        };
-        _footerVersion = new Label
-        {
-            Text = "v1.2.2",
-            Font = Theme.TinyMono,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Anchor = AnchorStyles.Top | AnchorStyles.Right
-        };
-
-        footer.Controls.Add(dot);
-        footer.Controls.Add(privacy);
-        footer.Controls.Add(_footerHint);
-        footer.Controls.Add(_footerVersion);
-        footer.Resize += (_, _) =>
-        {
-            _footerVersion.Location = new Point(footer.Width - _footerVersion.Width, 9);
-            _footerHint.SetBounds(210, 7, Math.Max(50, footer.Width - 210 - _footerVersion.Width - 20), 18);
-        };
+        var dot = UiLabel("●", Theme.BodySmall, Theme.Green, autoWidth: true);
+        dot.Margin = new Padding(0, 0, 6, 0);
+        var privacy = UiLabel("本地运行 · 不上传数据", Theme.BodySmall, Theme.Muted, autoWidth: true);
+        _footerHint = UiLabel("按 F1 开始录制", Theme.BodySmall, Theme.MutedDim, ContentAlignment.MiddleCenter);
+        _footerHint.Margin = new Padding(14, 0, 14, 0);
+        var version = UiLabel($"v{UpdateChecker.CurrentVersion}", Theme.TinyMono, Theme.MutedDim, autoWidth: true);
+        footer.Controls.Add(dot, 0, 1);
+        footer.Controls.Add(privacy, 1, 1);
+        footer.Controls.Add(_footerHint, 2, 1);
+        footer.Controls.Add(version, 3, 1);
         return footer;
     }
 
-    private static TableLayoutPanel SettingRow(string label, Control control, int labelWidth = 92)
+    private static TableLayoutPanel LayoutGrid(int columns, int rows) => new()
     {
-        var row = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 2,
-            RowCount = 1,
-            Margin = new Padding(0)
-        };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelWidth));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        Dock = DockStyle.Fill,
+        BackColor = Color.Transparent,
+        ColumnCount = columns,
+        RowCount = rows,
+        Margin = new Padding(0),
+        GrowStyle = TableLayoutPanelGrowStyle.FixedSize
+    };
 
-        var text = new Label
+    private static TableLayoutPanel SidebarGrid(params int[] heights)
+    {
+        var table = LayoutGrid(1, heights.Length);
+        foreach (var height in heights)
         {
-            Text = label,
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Margin = new Padding(0)
-        };
-        control.Dock = DockStyle.Fill;
-        control.Margin = new Padding(0, 4, 0, 4);
-        row.Controls.Add(text, 0, 0);
-        row.Controls.Add(control, 1, 0);
-        return row;
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        }
+        table.Height = heights.Sum();
+        return table;
+    }
+
+    private static TableLayoutPanel FieldGrid(params int[] heights)
+    {
+        var table = LayoutGrid(2, heights.Length + 1);
+        table.BackColor = Theme.Surface;
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        foreach (var height in heights)
+        {
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        }
+        // Let DPI rounding and unused height collect below the last input row.
+        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        return table;
+    }
+
+    private static void AddField(TableLayoutPanel table, int row, string labelText, Control input)
+    {
+        var label = UiLabel(labelText, Theme.BodySmall, Theme.Muted, autoWidth: true);
+        label.Margin = new Padding(0, 0, 14, 0);
+        input.Dock = DockStyle.Fill;
+        input.Margin = new Padding(0, 3, 0, 3);
+        input.AccessibleName = labelText;
+        table.Controls.Add(label, 0, row);
+        table.Controls.Add(input, 1, row);
+    }
+
+    private static void AddSpanningRow(TableLayoutPanel table, Control control, int row)
+    {
+        table.Controls.Add(control, 0, row);
+        table.SetColumnSpan(control, 2);
+    }
+
+    private static TableLayoutPanel SectionHeader(string title, string hint, out Label hintLabel)
+    {
+        var header = LayoutGrid(2, 1);
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        hintLabel = UiLabel(hint, Theme.BodySmall, Theme.MutedDim, autoWidth: true);
+        hintLabel.Margin = new Padding(8, 0, 0, 0);
+        header.Controls.Add(UiLabel(title, Theme.LabelBold, Theme.Text), 0, 0);
+        header.Controls.Add(hintLabel, 1, 0);
+        return header;
+    }
+
+    private static Label UiLabel(
+        string text, Font font, Color color,
+        ContentAlignment alignment = ContentAlignment.MiddleLeft, bool autoWidth = false) => new()
+    {
+        Text = text,
+        Font = font,
+        ForeColor = color,
+        BackColor = Color.Transparent,
+        TextAlign = alignment,
+        AutoSize = autoWidth,
+        AutoEllipsis = !autoWidth,
+        Anchor = AnchorStyles.Left,
+        Dock = autoWidth ? DockStyle.None : DockStyle.Fill,
+        Margin = new Padding(0)
+    };
+
+    private static RoundedPanel ContentCard() => new()
+    {
+        Dock = DockStyle.Fill,
+        Margin = new Padding(0),
+        Padding = new Padding(16, 12, 16, 12),
+        Radius = 16,
+        FillColor = Theme.Surface,
+        BorderColor = Theme.BorderSoft
+    };
+
+    private static RoundedPanel NoteCard(string text)
+    {
+        var card = ContentCard();
+        card.Radius = 10;
+        card.FillColor = Theme.Field;
+        card.Padding = new Padding(10, 6, 10, 6);
+        var label = UiLabel(text, Theme.BodySmall, Theme.Muted);
+        label.BackColor = Theme.Field;
+        label.AutoEllipsis = false;
+        card.Controls.Add(label);
+        return card;
     }
 }

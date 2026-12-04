@@ -132,26 +132,12 @@ internal sealed partial class MainForm
         _captureHintLabel.Text = _hotkeyCapture || _hotkeyCaptureAlt
             ? L.T($"{CaptureKeyLabel} 取坐标", $"{CaptureKeyLabel} pick")
             : L.T("取坐标", "Pick");
-        _autoTipLabel.Text = L.T(
-            $"{AutoKeyLabel} 连点  ·  {CaptureKeyLabel} 取坐标  ·  {StopKeyLabel} 急停\n" +
-            "次数 0 = 无限，直到手动停止。",
-            $"{AutoKeyLabel} click · {CaptureKeyLabel} pick · {StopKeyLabel} stop\nCount 0 = unlimited until stopped.");
         _autoFooterHint.Text = L.T(
-            $"开始前短暂准备，让目标窗口获得焦点；{StopKeyLabel} 可随时停止。",
-            $"Brief countdown to focus the target; {StopKeyLabel} stops at any time.");
+            $"短暂准备后开始连点 · {StopHintForAuto()}",
+            $"Starts after a short delay · {StopHintForAuto()}");
         _historyEmpty.Text = L.T(
             $"还没有录制记录\n\n按 {RecordKeyLabel} 开始录制，停止后会自动保存在这里",
             $"No recordings yet\n\nPress {RecordKeyLabel} to record; it will be saved here.");
-
-        if (_stopHintLabel.Parent != null)
-        {
-            _stopHintLabel.Left = _stopHintLabel.Parent.ClientSize.Width - _stopHintLabel.Width;
-        }
-
-        if (_captureHintLabel.Parent != null)
-        {
-            _captureHintLabel.Left = _captureHintLabel.Parent.ClientSize.Width - _captureHintLabel.Width;
-        }
 
         _toolTip.SetToolTip(_recordCard, L.T($"开始或停止录制 ({RecordKeyLabel})", $"Start or stop recording ({RecordKeyLabel})"));
         _toolTip.SetToolTip(_playButton, L.T($"回放选中的录制 ({PlayKeyLabel})", $"Replay the selected recording ({PlayKeyLabel})"));
@@ -210,33 +196,27 @@ internal sealed partial class MainForm
 
     private void SetMode(AppMode mode)
     {
-        if (_mode == mode &&
-            _leftMacro.Visible == (mode == AppMode.Macro))
+        if (_mode == mode)
         {
             return;
         }
 
+        var previous = _mode == AppMode.Macro ? _macroPage : _autoPage;
+        var next = mode == AppMode.Macro ? _macroPage : _autoPage;
         _mode = mode;
-        _suppressUi = true;
-        _root.SuspendLayout();
-        _body.SuspendLayout();
+        _nav.SelectedIndex = (int)mode;
+        _pageHost.SuspendLayout();
         try
         {
-            _nav.SelectedIndex = (int)mode;
-            var macro = mode == AppMode.Macro;
-            _leftMacro.Visible = macro;
-            _rightMacro.Visible = macro;
-            _leftAuto.Visible = !macro;
-            _rightAuto.Visible = !macro;
+            previous.Hide();
+            next.Show();
         }
         finally
         {
-            _body.ResumeLayout(true);
-            _root.ResumeLayout(true);
-            _suppressUi = false;
+            _pageHost.ResumeLayout(false);
         }
 
-        RefreshShell();
+        UpdateFooter();
     }
 
     private async Task ToggleRecordingAsync()

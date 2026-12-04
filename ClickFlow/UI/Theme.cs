@@ -301,13 +301,14 @@ internal static class Theme
 
         var bitmap = new Bitmap(size.Width, size.Height);
         using var graphics = Graphics.FromImage(bitmap);
-        using var brush = new LinearGradientBrush(
-            new Rectangle(0, 0, size.Width, size.Height),
-            Bg,
-            GradientEnd,
-            135f);
-        graphics.FillRectangle(brush, 0, 0, size.Width, size.Height);
+        PaintBackdrop(graphics, new Rectangle(Point.Empty, size));
         return bitmap;
+    }
+
+    internal static void PaintBackdrop(Graphics graphics, Rectangle bounds)
+    {
+        using var brush = new LinearGradientBrush(bounds, Bg, GradientEnd, 135f);
+        graphics.FillRectangle(brush, bounds);
     }
 
     public static void RecolorControlTree(

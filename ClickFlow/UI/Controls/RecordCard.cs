@@ -115,94 +115,92 @@ internal class RecordCard : Control
         {
             var glowAlpha = (int)(38 * (1 - Math.Clamp(_pulsePhase, 0, 1)));
             using var glow = new Pen(Theme.Alpha(Theme.Accent, Math.Max(0, glowAlpha)), 1.2f);
-            e.Graphics.DrawEllipse(
-                glow,
-                24 - 5 - _pulsePhase * 7,
-                Height / 2f - 25 - 5 - _pulsePhase * 7,
-                60 + _pulsePhase * 14,
-                60 + _pulsePhase * 14);
+            var diameter = LogicalToDeviceUnits(44) + _pulsePhase * LogicalToDeviceUnits(12);
+            var center = LogicalToDeviceUnits(33);
+            e.Graphics.DrawEllipse(glow, center - diameter / 2f, (Height - diameter) / 2f, diameter, diameter);
         }
 
-        var circle = new RectangleF(20, (Height - 50) / 2f, 50, 50);
+        var size = LogicalToDeviceUnits(38);
+        var circle = new RectangleF(LogicalToDeviceUnits(14), (Height - size) / 2f, size, size);
         using (var circleBrush = new SolidBrush(Theme.Alpha(Theme.Accent, 24)))
         {
             e.Graphics.FillEllipse(circleBrush, circle);
         }
 
-        Theme.DrawRounded(e.Graphics, circle, 25, Theme.Alpha(Theme.Accent, _recording ? 110 : 70));
+        Theme.DrawRounded(e.Graphics, circle, size / 2f, Theme.Alpha(Theme.Accent, _recording ? 110 : 70));
 
         if (_recording)
         {
-            Theme.FillRounded(e.Graphics, new RectangleF(circle.Left + 16, circle.Top + 16, 18, 18), 4, Theme.Accent);
+            Theme.FillRounded(e.Graphics, RectangleF.Inflate(circle, -size * 0.32f, -size * 0.32f),
+                LogicalToDeviceUnits(4), Theme.Accent);
         }
         else
         {
             using var dot = new SolidBrush(Theme.Accent);
-            e.Graphics.FillEllipse(dot, circle.Left + 12, circle.Top + 12, 26, 26);
+            e.Graphics.FillEllipse(dot, RectangleF.Inflate(circle, -size / 4f, -size / 4f));
         }
 
         var title = _recording
             ? L.T("停止录制", "Stop recording")
             : L.T("录制操作", "Record");
         var subtitle = _recording
-            ? L.T(
-                $"正在捕获鼠标与键盘，按 {_hotkeyLabel} 结束",
-                $"Capturing mouse and keyboard; press {_hotkeyLabel} to stop")
-            : L.T("点击 · 拖动 / 滑动 · 滚轮 · 键盘", "Click · drag / swipe · wheel · keyboard");
+            ? L.T("正在记录鼠标和键盘", "Capturing mouse and keyboard")
+            : L.T("点击 · 拖动 · 滚轮 · 按键", "Click · drag · wheel · keys");
 
+        const TextFormatFlags line = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
+            TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        var textLeft = (int)circle.Right + LogicalToDeviceUnits(10);
+        var right = Width - LogicalToDeviceUnits(14);
+        var chipWidth = string.IsNullOrEmpty(_hotkeyLabel) ? 0 : TextRenderer.MeasureText(
+            e.Graphics, _hotkeyLabel, Theme.BodySmall, Size.Empty, TextFormatFlags.NoPadding).Width +
+            LogicalToDeviceUnits(16);
+        var gap = LogicalToDeviceUnits(8);
+        var titleWidth = TextRenderer.MeasureText(e.Graphics, title, Theme.Heading, Size.Empty,
+            TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+        if (titleWidth + chipWidth + gap > right - textLeft)
+        {
+            chipWidth = 0;
+        }
+
+        var titleTop = LogicalToDeviceUnits(9);
+        var titleHeight = LogicalToDeviceUnits(23);
         TextRenderer.DrawText(
             e.Graphics,
             title,
             Theme.Heading,
-            new Rectangle(84, 25, Width - 112, 28),
+            new Rectangle(textLeft, titleTop, Math.Max(0, right - textLeft - (chipWidth > 0 ? chipWidth + gap : 0)),
+                titleHeight),
             _recording ? Theme.AccentSoft : Theme.Text,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.NoPadding);
+            line);
 
         TextRenderer.DrawText(
             e.Graphics,
             subtitle,
             Theme.BodySmall,
-            new Rectangle(85, 53, Width - 100, 24),
+            new Rectangle(textLeft, titleTop + titleHeight, Math.Max(0, right - textLeft), LogicalToDeviceUnits(20)),
             Theme.Muted,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.NoPadding);
+            line);
 
-        var chipScale = WindowEffects.GetDpiScale(this);
-        var chipText = _recording
-            ? L.T($"{_hotkeyLabel} 停止", $"{_hotkeyLabel} stop")
-            : _hotkeyLabel;
-        var chipWidth = Math.Max(
-            40f * chipScale,
-            TextRenderer.MeasureText(chipText, Theme.BodySmall).Width + 16f * chipScale);
-        var chipHeight = 22f * chipScale;
-        var chip = new RectangleF(
-            Width - chipWidth - 16f * chipScale,
-            13f * chipScale,
-            chipWidth,
-            chipHeight);
-        Theme.FillRounded(e.Graphics, chip, 7, Theme.Alpha(Theme.SurfaceHover, 215));
-        Theme.DrawRounded(e.Graphics, chip, 7, Theme.Alpha(Theme.Accent, 55));
-        TextRenderer.DrawText(
-            e.Graphics,
-            chipText,
-            Theme.BodySmall,
-            chip.ToRectangle(),
-            _recording ? Theme.AccentSoft : Theme.Muted,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        if (chipWidth > 0)
+        {
+            var chip = new RectangleF(right - chipWidth, titleTop, chipWidth, titleHeight);
+            Theme.FillRounded(e.Graphics, chip, 7, Theme.Alpha(Theme.SurfaceHover, 215));
+            Theme.DrawRounded(e.Graphics, chip, 7, Theme.Alpha(Theme.Accent, 55));
+            TextRenderer.DrawText(e.Graphics, _hotkeyLabel, Theme.BodySmall, chip.ToRectangle(),
+                _recording ? Theme.AccentSoft : Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
 
         TextRenderer.DrawText(
             e.Graphics,
             _hint,
             Theme.BodySmall,
-            new Rectangle(85, Height - 31, Width - 102, 18),
+            new Rectangle(textLeft, Height - LogicalToDeviceUnits(28), Math.Max(0, right - textLeft),
+                LogicalToDeviceUnits(18)),
             Theme.MutedDim,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.NoPadding);
+            line);
     }
 
     protected override void OnMouseEnter(EventArgs e)
