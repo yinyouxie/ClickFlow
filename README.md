@@ -10,6 +10,12 @@
 
 ![English UI](screenshots/english.png)
 
+## 1.2.3 页面切换与本地记忆
+
+- 加快宏录制与自动连点的页面切换，减少空闲时的重复重绘。
+- 修复高 DPI 和较小窗口下的文字裁切、按钮对齐与数字输入框布局。
+- 本地记忆保留录制、设置和上次选中的宏，支持恢复旧版录制。
+
 ## 1.2.2 修复设置窗口 GDI+ 崩溃
 
 - 修复关闭设置窗口或切换主题时偶发 `System.ArgumentException: Parameter is not valid`。
@@ -84,7 +90,7 @@
 
 ## 下载与运行
 
-从 GitHub Releases 页面下载最新的 `ClickFlow-...-win-x64.zip`，解压后运行 `ClickFlow.exe`。
+打开 [最新发布](https://github.com/yinyouxie/ClickFlow/releases/latest)，下载 Windows x64 ZIP，解压后运行 `ClickFlow.exe`。
 
 - 推荐下载 **self-contained** 版本：不需要安装 .NET 运行时。
 - 免安装、无管理员权限、无注册表写入。

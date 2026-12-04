@@ -39,6 +39,7 @@ jobs:
           New-Item -ItemType Directory -Force release/ClickFlow | Out-Null
           Copy-Item publish/* release/ClickFlow -Recurse -Force
           Copy-Item README.md release/ClickFlow/README.md -Force
+          Copy-Item LICENSE release/ClickFlow/LICENSE -Force
           Copy-Item 快速开始.txt release/ClickFlow/快速开始.txt -Force
           Copy-Item samples release/ClickFlow/samples -Recurse -Force
           Copy-Item screenshots release/ClickFlow/screenshots -Recurse -Force

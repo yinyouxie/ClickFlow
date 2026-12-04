@@ -1,4 +1,4 @@
-轻录 ClickFlow 1.2.2
+轻录 ClickFlow 1.2.3
 ====================
 
 1. 解压后双击 ClickFlow.exe，不需要安装。
