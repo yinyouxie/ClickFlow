@@ -88,7 +88,7 @@
 
 - 推荐下载 **self-contained** 版本：不需要安装 .NET 运行时。
 - 免安装、无管理员权限、无注册表写入。
-- 数据默认放在程序旁边的 `data` 文件夹（便携模式），删掉整个文件夹即可彻底清理。
+- 本地记忆默认保存在 `%LOCALAPPDATA%\ClickFlow`。同一 Windows 用户换目录运行新版时会继续使用原有录制和设置。
 - 如果使用本地框架依赖构建，则需要 .NET 10 Desktop Runtime x64。
 
 > **关于 Windows 安全提示**：未签名的 EXE 从网络下载后可能触发 SmartScreen“未知发布者”。这不是程序需要管理员权限，而是 Windows 对未签名可执行文件的常规提示。彻底消除该提示需要代码签名证书；发布流程见 [发布到 GitHub](#发布到-github)。
@@ -134,14 +134,14 @@
 
 - 深空黑、石墨灰、午夜蓝、墨绿、酒红、暖褐、紫夜、深海。
 - “自定义背景…”可以选任意颜色；过亮的颜色会自动压暗，保证文字可读。
-- 选择立即生效并保存到 `data\settings.json`。
+- 选择立即生效，并保存到本地记忆目录的 `settings.json`。
 
-## 数据位置
+## 本地记忆与升级
 
-便携版：程序目录下的 `data\`：
+设置中的「本地记忆」显示实际使用的目录。默认目录为 `%LOCALAPPDATA%\ClickFlow`。
 
 ```
-data/
+ClickFlow/
   settings.json
   hotkeys.log          # 本次启动的快捷键诊断
   recordings/
@@ -149,14 +149,17 @@ data/
     rec-*.cfmacro      # 每次录制的原始文件
 ```
 
-如果你删除某条历史记录，对应的 `rec-*.cfmacro` 也会被删除。把整个 `data` 文件夹删除即可重置轻录。
+- 旧版覆盖更新后首次运行会恢复同目录 `data` 中的录制。首次创建本地记忆时也会沿用可读取的旧设置。
+- 新版解压到了另一处时，在「设置 → 本地记忆 → 恢复旧版录制」选择旧版程序目录或其中的 `data`。原来的文件保留，相同的录制不会重复导入。
+- 需要便携模式时，在程序旁创建一个空的 `portable.flag`。此模式使用同目录的 `data`，移动程序时请一起移动它。旧发布包自带的 `portable` 标记会进入上面的恢复流程。
+- 备份时复制「打开记忆目录」指向的文件夹。删除某条历史记录会同时删除本地记忆中的对应录制文件。
 
 ## 使用边界
 
 - 通过 Windows 标准 `SendInput` 注入，**不能操作管理员权限窗口、UAC 安全桌面、锁屏界面**；需要时请以管理员身份启动轻录。
 - 部分游戏、远程桌面或安全软件会拦截模拟输入。
 - 录制的是**键盘按键**，不是输入法文本；中文候选框选词不保证逐字复现。
-- 回放坐标基于录制时的虚拟桌面像素；更换分辨率、缩放比例或显示器布局后可能偏移。
+- 回放使用录制时的桌面坐标。显示器布局变化时会提示确认，坐标超出当前屏幕时会停止准备。
 - 输入锁定期间，非拖动阶段鼠标移动仍可用（用于点击急停）；拖动阶段会冻结鼠标移动。需要绝对停止时使用 F3 / Esc / 顶部急停。
 
 ## 从源码构建
@@ -169,12 +172,18 @@ dotnet build ClickFlow/ClickFlow.csproj -c Release
 
 产物在 `ClickFlow/bin/Release/net10.0-windows/`。
 
+运行录制恢复与设置回归测试：
+
+```powershell
+dotnet run --project tests/ClickFlow.Regression -c Release -- samples/demo.cfmacro
+```
+
 ## 发布到 GitHub
 
 仓库已包含：
 
 - `.github/workflows/build.yml`：推送 / 打标签时自动构建 self-contained Windows 单文件版，打 `v*` 标签会自动创建 Release 并附上 ZIP 和 SHA256。
-- `portable.flag` 由工作流写入发布包，用户解压即用，数据留在程序目录。
+- 发布包解压即用，录制与设置按「本地记忆与升级」中的规则保存。
 - MIT License。
 
 **关于“无危险提示”**：GitHub Release 的未签名 EXE 仍可能被 SmartScreen 拦截。要彻底消除，需要购买/申请代码签名证书，并在构建后执行 `signtool sign`。这是 Windows 平台的限制，不是代码能绕过的；请不要通过关闭 SmartScreen 来“解决”。在拿到证书前，建议在 Release 说明中提供 SHA256，并说明“无需管理员权限、无安装器”。
@@ -190,7 +199,7 @@ GitHub Actions 会自动构建 `ClickFlow-v1.1.0-win-x64.zip` 并上传到 Relea
 
 ## 隐私
 
-所有录制、设置和日志只保存在本机 `data` 文件夹。项目不包含联网代码。
+录制、设置和日志只保存在本机。可选的版本检查从 GitHub 读取发布信息。
 
 ## License
 

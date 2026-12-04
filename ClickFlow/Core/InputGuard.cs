@@ -8,12 +8,13 @@ namespace ClickFlow.Core;
 /// <summary>
 /// Blocks physical keyboard input and mouse buttons while a macro is playing,
 /// while allowing the player's injected events. Mouse movement stays available
-/// so the on-screen emergency stop can be reached. F3 always stops playback and
-/// remains blocked from the target application.
+/// so the on-screen emergency stop can be reached. Emergency stop keys cancel
+/// playback without reaching the target application.
 /// </summary>
 internal sealed class InputGuard : IDisposable
 {
     private const int VkF3 = 0x72;
+    private const int VkF6 = 0x75;
     private const int VkEscape = 0x1B;
 
     private readonly object _areaLock = new();
@@ -30,13 +31,16 @@ internal sealed class InputGuard : IDisposable
     private bool _disposed;
     private Func<bool>? _blockMovementWhen;
 
-    public event Action? StopRequested;
+    private Action? _requestStop;
+    private bool _useF6;
 
     public bool IsRunning => _thread is { IsAlive: true } && _enabled;
 
     public bool Start(
         IEnumerable<Rectangle> stopAreas,
         Func<bool>? blockMovementWhen,
+        Action requestStop,
+        bool useF6,
         out string error)
     {
         error = string.Empty;
@@ -47,6 +51,8 @@ internal sealed class InputGuard : IDisposable
         }
 
         _blockMovementWhen = blockMovementWhen;
+        _requestStop = requestStop;
+        _useF6 = useF6;
         if (_thread is { IsAlive: true })
         {
             UpdateStopAreas(stopAreas);
@@ -95,6 +101,7 @@ internal sealed class InputGuard : IDisposable
     public void Stop()
     {
         _enabled = false;
+        _requestStop = null;
         var thread = _thread;
         if (thread == null)
         {
@@ -202,7 +209,7 @@ internal sealed class InputGuard : IDisposable
                         if (message == NativeMethods.WM_LBUTTONDOWN &&
                             IsInStopArea(new Point(info.pt.X, info.pt.Y)))
                         {
-                            StopRequested?.Invoke();
+                            _requestStop?.Invoke();
                         }
 
                         return 1;
@@ -254,11 +261,11 @@ internal sealed class InputGuard : IDisposable
                 if ((info.flags & NativeMethods.LLKHF_INJECTED) == 0)
                 {
                     var message = wParam.ToInt32();
-                    if (info.vkCode is VkF3 or VkEscape)
+                    if (info.vkCode is VkF3 or VkEscape || (_useF6 && info.vkCode == VkF6))
                     {
                         if (message is NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN)
                         {
-                            StopRequested?.Invoke();
+                            _requestStop?.Invoke();
                         }
 
                         return 1;

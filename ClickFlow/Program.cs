@@ -17,7 +17,7 @@ internal static class Program
 
         try
         {
-            L.SetLanguage(MacroStore.LoadSettings().Language);
+            L.SetLanguage(LocalMemory.LoadSettings().Language);
         }
         catch
         {
@@ -53,8 +53,9 @@ internal static class Program
 
         try
         {
+            var memoryWarning = LocalMemory.RestoreAdjacentData();
             var initialFile = args.FirstOrDefault(IsMacroPath);
-            Application.Run(new MainForm(initialFile));
+            Application.Run(new MainForm(initialFile, memoryWarning));
         }
         catch (Exception ex)
         {
@@ -97,7 +98,7 @@ internal static class CrashReporter
     {
         try
         {
-            var dir = MacroStore.AppDataDirectory;
+            var dir = LocalMemory.DataDirectory;
             Directory.CreateDirectory(dir);
             File.AppendAllText(
                 Path.Combine(dir, "error.log"),

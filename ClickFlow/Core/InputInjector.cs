@@ -23,8 +23,8 @@ internal static class InputInjector
         var vw = Math.Max(1, NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN));
         var vh = Math.Max(1, NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN));
 
-        var nx = (int)Math.Round((x - vx) * 65535.0 / Math.Max(1, vw - 1));
-        var ny = (int)Math.Round((y - vy) * 65535.0 / Math.Max(1, vh - 1));
+        var nx = (int)Math.Clamp(Math.Round(((double)x - vx) * 65535 / Math.Max(1, vw - 1)), 0, 65535);
+        var ny = (int)Math.Clamp(Math.Round(((double)y - vy) * 65535 / Math.Max(1, vh - 1)), 0, 65535);
 
         SendMouse(nx, ny, 0,
             NativeMethods.MOUSEEVENTF_MOVE |

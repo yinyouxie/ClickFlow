@@ -21,7 +21,6 @@ internal sealed partial class MainForm
 
         _settings.ThemeId = palette.Id;
         _settings.CustomThemeArgb = palette.Id == "custom" ? palette.Bg.ToArgb() : 0;
-        MacroStore.SaveSettings(_settings);
 
         Invalidate(true);
         Refresh();

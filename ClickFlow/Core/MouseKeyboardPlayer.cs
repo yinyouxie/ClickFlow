@@ -61,6 +61,7 @@ internal sealed class MouseKeyboardPlayer
                     var evt = document.Events[i];
                     var target = (long)Math.Round(evt.T / speed);
                     WaitUntil(clock, target, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
                     Inject(evt);
 
                     var now = clock.ElapsedMilliseconds;
@@ -180,7 +181,7 @@ internal sealed class MouseKeyboardPlayer
     private static void MoveToIfNeeded(int x, int y)
     {
         var current = InputInjector.GetCursorPosition();
-        if (Math.Abs(current.X - x) > 1 || Math.Abs(current.Y - y) > 1)
+        if (Math.Abs((long)current.X - x) > 1 || Math.Abs((long)current.Y - y) > 1)
         {
             InputInjector.MoveTo(x, y);
         }

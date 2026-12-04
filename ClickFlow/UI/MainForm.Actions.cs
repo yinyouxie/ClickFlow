@@ -16,22 +16,6 @@ internal sealed partial class MainForm
         _importButton.Click += (_, _) => ImportMacroDialog();
         _folderButton.Click += (_, _) => RecordingLibrary.OpenFolder();
         _historyFlow.Resize += (_, _) => ResizeHistoryCards();
-        _inputGuard.StopRequested += () =>
-        {
-            if (!IsHandleCreated || IsDisposed)
-            {
-                return;
-            }
-
-            try
-            {
-                BeginInvoke(new Action(StopEverything));
-            }
-            catch
-            {
-                // The form can be closing while the guard is being torn down.
-            }
-        };
 
         _speedStepper.ValueChanged += (_, _) =>
         {
@@ -41,6 +25,7 @@ internal sealed partial class MainForm
             }
 
             _settings.PlaybackSpeed = _speedStepper.Value / 100.0;
+            ScheduleSettingsSave();
             ShowToast(L.T(
                 $"回放速度：{_settings.PlaybackSpeed:0.##}×",
                 $"Playback speed: {_settings.PlaybackSpeed:0.##}×"), 1.6);
@@ -53,6 +38,7 @@ internal sealed partial class MainForm
             }
 
             _settings.StartDelaySeconds = DelayValues[Math.Clamp(_delaySeg.SelectedIndex, 0, DelayValues.Length - 1)];
+            ScheduleSettingsSave();
             UpdateUiEnabled();
         };
         _loopStepper.ValueChanged += (_, _) =>
@@ -60,6 +46,7 @@ internal sealed partial class MainForm
             if (!_suppressUi)
             {
                 _settings.LoopCount = _loopStepper.Value;
+                ScheduleSettingsSave();
             }
         };
         _recordMovesCheck.CheckedChanged += (_, _) =>
@@ -71,12 +58,14 @@ internal sealed partial class MainForm
 
             _settings.RecordMouseMoves = _recordMovesCheck.Checked;
             _recorder.RecordMouseMoves = _recordMovesCheck.Checked;
+            ScheduleSettingsSave();
         };
         _restoreCursorCheck.CheckedChanged += (_, _) =>
         {
             if (!_suppressUi)
             {
                 _settings.RestoreCursor = _restoreCursorCheck.Checked;
+                ScheduleSettingsSave();
             }
         };
 
@@ -88,6 +77,7 @@ internal sealed partial class MainForm
             }
 
             _settings.AutoUseCurrentPosition = _autoPositionSeg.SelectedIndex == 0;
+            ScheduleSettingsSave();
             UpdateCoordinateControls();
             RefreshShell();
         };
@@ -96,6 +86,7 @@ internal sealed partial class MainForm
             if (!_suppressUi)
             {
                 _settings.AutoButton = (MouseButtonKind)Math.Clamp(_autoButtonSeg.SelectedIndex, 0, 2);
+                ScheduleSettingsSave();
             }
         };
         _autoX.ValueChanged += (_, _) => AutoSettingChanged();
@@ -182,6 +173,7 @@ internal sealed partial class MainForm
         _settings.AutoIntervalMs = _autoInterval.Value;
         _settings.AutoCount = _autoCount.Value;
         _settings.AutoJitterPx = _autoJitter.Value;
+        ScheduleSettingsSave();
         RefreshShell();
     }
 
@@ -251,13 +243,19 @@ internal sealed partial class MainForm
     {
         if (_state == RunState.Recording)
         {
-            StopRecording();
+            await StopRecordingAsync();
             return;
         }
 
         if (_state != RunState.Idle)
         {
             ShowToast(L.T("请先停止当前操作", "Stop the current action first"), 2);
+            return;
+        }
+
+        if (_unsavedRecording != null)
+        {
+            await ArchivePendingRecordingAsync();
             return;
         }
 
@@ -286,8 +284,7 @@ internal sealed partial class MainForm
             await PrepareForRunAsync(RunState.Recording, wasForeground, _cts.Token);
             _cts.Token.ThrowIfCancellationRequested();
 
-            _targetTitle = GetForegroundWindowTitle();
-            _document = new MacroDocument();
+            _recording = BuildDocument();
 
             _recorder.RecordMouseMoves = _recordMovesCheck.Checked;
             if (!_recorder.Start(null, out var error))
@@ -329,56 +326,106 @@ internal sealed partial class MainForm
         }
     }
 
-    private void StopRecording()
+    private async Task StopRecordingAsync(bool limitReached = false)
     {
         if (_state != RunState.Recording)
         {
             return;
         }
 
+        var events = _recorder.Stop();
+        var recording = _recording ?? BuildDocument();
+        _recording = null;
+        if (events.Count == 0)
+        {
+            ShowToast(L.T("没有录到操作，请再试一次", "No input captured; try again"), 3.5);
+            FinishSaving();
+            return;
+        }
+
+        recording.Events = events;
+        _unsavedRecording = recording;
+        await ArchivePendingRecordingAsync(limitReached);
+    }
+
+    private async Task ArchivePendingRecordingAsync(bool limitReached = false)
+    {
+        if (_unsavedRecording is not { } recording)
+        {
+            return;
+        }
+
+        SetState(RunState.Saving);
         try
         {
-            var events = _recorder.Stop();
-            RecordingEntry? entry = null;
-            _document = BuildDocument(events);
+            var entry = await Task.Run(() => RecordingLibrary.Add(recording));
+            _unsavedRecording = null;
+            RefreshHistory(RecordingLibrary.All, entry.FileName);
+            var duration = Theme.FormatDuration(entry.DurationMs);
+            ShowToast(limitReached
+                ? L.T("已达到 20 万事件上限，录制已保存", "200k event limit reached. Recording saved.")
+                : L.T($"录制已保存 · {entry.ActionCount} 个操作 · {duration}",
+                      $"Saved · {entry.ActionCount} actions · {duration}"), 5);
+        }
+        catch (Exception ex) when (_unsavedRecording != null)
+        {
+            ShowToast(L.T("录制暂未保存，点击录制卡片重试或按 Ctrl+S 另存。 ",
+                          "Recording is unsaved. Click the recording card to retry or press Ctrl+S to save as. ") +
+                      ex.Message, 12);
+        }
+        finally
+        {
+            FinishSaving();
+        }
+    }
 
-            if (events.Count > 0)
-            {
-                try
-                {
-                    entry = RecordingLibrary.Add(_document);
-                }
-                catch (Exception archiveError)
-                {
-                    ShowToast(L.T("录制完成，但保存到历史失败：", "Recorded, but saving to History failed: ") + archiveError.Message, 6);
-                }
-            }
+    private async Task SavePendingRecordingAsAsync()
+    {
+        if (_unsavedRecording is not { } recording)
+        {
+            return;
+        }
 
-            SetState(RunState.Idle);
-            RestoreAfterRun();
-
-            if (events.Count == 0)
+        SetState(RunState.Saving);
+        try
+        {
+            using var dialog = new SaveFileDialog
             {
-                ShowToast(L.T("没有录到操作，请再试一次", "No input captured; try again"), 3.5);
-            }
-            else
+                Title = L.T("另存录制", "Save recording as"),
+                Filter = L.T("轻录录制 (*.cfmacro)|*.cfmacro", "ClickFlow recording (*.cfmacro)|*.cfmacro"),
+                DefaultExt = MacroStore.Extension,
+                FileName = $"ClickFlow-{DateTime.Now:yyyyMMdd-HHmmss}{MacroStore.Extension}",
+                OverwritePrompt = true
+            };
+            if (dialog.ShowDialog(this) == DialogResult.OK)
             {
-                RefreshHistory(entry?.Id);
-                SelectEntry(entry);
-                ShowToast(
-                    L.T($"录制已保存 · {entry?.ActionCount ?? 0} 个操作 · ", $"Saved · {entry?.ActionCount ?? 0} actions · ") +
-                    $"{Theme.FormatDuration(_document.DurationMs)}",
-                    4);
+                var path = dialog.FileName;
+                await Task.Run(() => MacroStore.Save(path, recording));
+                _unsavedRecording = null;
+                ShowToast(L.T("录制已另存为本地文件", "Recording saved to file"), 5);
             }
         }
         catch (Exception ex)
         {
-            HandleError(ex);
+            ShowToast(L.T("另存失败：", "Could not save recording: ") + ex.Message, 8);
         }
         finally
         {
-            _cts?.Dispose();
-            _cts = null;
+            FinishSaving();
+        }
+    }
+
+    private void FinishSaving()
+    {
+        SetState(RunState.Idle);
+        RestoreAfterRun();
+        if (_closeAfterSave)
+        {
+            _closeAfterSave = false;
+            if (_unsavedRecording == null)
+            {
+                BeginInvoke(new Action(Close));
+            }
         }
     }
 
@@ -409,48 +456,39 @@ internal sealed partial class MainForm
 
     private async Task PlayEntryAsync(RecordingEntry entry)
     {
-        MacroDocument document;
-        try
-        {
-            document = RecordingLibrary.LoadDocument(entry);
-        }
-        catch (Exception ex)
-        {
-            MessageDialog.Show(
-                this,
-                L.T("无法读取录制", "Cannot read recording"),
-                ex.Message,
-                L.T("知道了", "OK"),
-                danger: true);
-            return;
-        }
-
-        if (document.Events.Count == 0)
-        {
-            ShowToast(L.T("这条录制没有可回放的操作", "This recording has no replayable actions"), 2.5);
-            return;
-        }
-
-        _document = document;
-        _cts = new CancellationTokenSource();
+        using var playbackCancellation = new CancellationTokenSource();
+        _cts = playbackCancellation;
         var wasForeground = IsOurAppForeground();
-        SetState(RunState.Preparing);
+        SetState(RunState.Loading);
 
         try
         {
+            var displays = GetDisplayAreas();
+            var virtualSize = SystemInformation.VirtualScreen.Size;
+            var (document, displayStatus) = await Task.Run(() =>
+            {
+                var macro = RecordingLibrary.LoadDocument(entry);
+                return (macro, CheckPlaybackDisplays(macro, displays, virtualSize));
+            }, playbackCancellation.Token);
+            if (_closing || !ConfirmPlaybackDisplays(displayStatus))
+            {
+                return;
+            }
+
+            SetState(RunState.Preparing);
             var proceed = await CountdownOverlay.RunAsync(
                 this,
                 _settings.StartDelaySeconds,
                 L.T("准备回放", "Preparing playback"),
                 Theme.Green,
-                _cts.Token);
+                playbackCancellation.Token);
             if (!proceed)
             {
                 return;
             }
 
-            await PrepareForRunAsync(RunState.Playing, wasForeground, _cts.Token);
-            _cts.Token.ThrowIfCancellationRequested();
+            await PrepareForRunAsync(RunState.Playing, wasForeground, playbackCancellation.Token);
+            playbackCancellation.Token.ThrowIfCancellationRequested();
 
             _playbackPercent = 0;
             _playbackLoop = 1;
@@ -458,7 +496,7 @@ internal sealed partial class MainForm
             SetState(RunState.Playing);
             RefreshShell();
 
-            if (!StartPlaybackInputGuard(out var guardError))
+            if (!StartPlaybackInputGuard(playbackCancellation, out var guardError))
             {
                 throw new InvalidOperationException(L.T(
                     guardError + "\n\n为避免回放被手动输入干扰，本次回放已取消。",
@@ -473,13 +511,13 @@ internal sealed partial class MainForm
                 LoopGapMs = 260
             };
             var progress = new Progress<PlaybackProgress>(OnPlaybackProgress);
-            _operationTask = _player.PlayAsync(_document, options, progress, _cts.Token);
+            _operationTask = _player.PlayAsync(document, options, progress, playbackCancellation.Token);
             ShowToast(L.T(
-                $"回放中 · 输入已锁定，按 {StopKeyLabel} 或点击上方急停",
-                $"Playing · input locked · press {StopKeyLabel} or click Stop above"), 2.5);
+                $"回放中 · 按 {PlaybackStopKeys} 或点击上方急停",
+                $"Playing · press {PlaybackStopKeys} or click Stop above"), 2.5);
             await _operationTask;
 
-            if (_state == RunState.Playing)
+            if (!_closing && _state == RunState.Playing)
             {
                 ShowToast(L.T(
                     $"回放完成 · 共 {_playbackLoops} 轮",
@@ -489,7 +527,10 @@ internal sealed partial class MainForm
         catch (OperationCanceledException)
         {
             _inputGuard.Stop();
-            ShowToast(L.T("回放已停止", "Playback stopped"), 2.5);
+            if (!_closing)
+            {
+                ShowToast(L.T("回放已停止", "Playback stopped"), 2.5);
+            }
         }
         catch (Exception ex)
         {
@@ -500,18 +541,16 @@ internal sealed partial class MainForm
         {
             _inputGuard.Stop();
             _operationTask = null;
-            _cts?.Dispose();
             _cts = null;
-            if (_state != RunState.Idle)
+            if (!_closing)
             {
                 SetState(RunState.Idle);
+                RestoreAfterRun();
             }
-
-            RestoreAfterRun();
         }
     }
 
-    private bool StartPlaybackInputGuard(out string error)
+    private bool StartPlaybackInputGuard(CancellationTokenSource cancellation, out string error)
     {
         var areas = new List<Rectangle>();
         if (_hud != null && _hud.Visible)
@@ -524,7 +563,8 @@ internal sealed partial class MainForm
             areas.Add(_stopButton.RectangleToScreen(_stopButton.ClientRectangle));
         }
 
-        return _inputGuard.Start(areas, () => _player.IsPointerDown, out error);
+        return _inputGuard.Start(
+            areas, () => _player.IsPointerDown, () => _ = cancellation.CancelAsync(), _hotkeyStopF6, out error);
     }
 
     private void OnPlaybackProgress(PlaybackProgress progress)
@@ -648,7 +688,7 @@ internal sealed partial class MainForm
         switch (_state)
         {
             case RunState.Recording:
-                StopRecording();
+                RunSafe(() => StopRecordingAsync());
                 return;
             case RunState.Idle:
                 ShowToast(L.T("当前没有进行中的操作", "Nothing is running"), 1.6);
@@ -689,6 +729,7 @@ internal sealed partial class MainForm
         _settings.AutoUseCurrentPosition = false;
         _settings.AutoX = _autoX.Value;
         _settings.AutoY = _autoY.Value;
+        ScheduleSettingsSave();
         UpdateCoordinateControls();
 
         if (switchToAuto)
@@ -765,24 +806,97 @@ internal sealed partial class MainForm
         return NativeMethods.GetForegroundWindow() == Handle || ContainsFocus;
     }
 
-    private MacroDocument BuildDocument(List<MacroEvent> events)
+    private static MacroDocument BuildDocument()
     {
         var screen = SystemInformation.VirtualScreen;
-        var name = string.IsNullOrWhiteSpace(_targetTitle)
+        var title = GetForegroundWindowTitle();
+        var name = string.IsNullOrWhiteSpace(title)
             ? L.T(
                 $"录制 {DateTime.Now:MM-dd HH:mm}",
                 $"Recording {DateTime.Now:MM-dd HH:mm}")
-            : _targetTitle;
+            : title;
 
         return new MacroDocument
         {
             Name = name,
             CreatedUtc = DateTime.UtcNow,
-            AppVersion = "1.2.2",
+            AppVersion = UpdateChecker.CurrentVersion,
             ScreenWidth = screen.Width,
             ScreenHeight = screen.Height,
-            Events = events
+            Displays = GetDisplayAreas()
         };
+    }
+
+    private enum PlaybackDisplayStatus
+    {
+        Match,
+        Changed,
+        Offscreen
+    }
+
+    private static DisplayArea[] GetDisplayAreas() =>
+        Screen.AllScreens.Select(screen =>
+        {
+            var bounds = screen.Bounds;
+            return new DisplayArea(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+        }).ToArray();
+
+    private static PlaybackDisplayStatus CheckPlaybackDisplays(
+        MacroDocument document, DisplayArea[] displays, Size virtualSize)
+    {
+        var bounds = displays.Select(area => new Rectangle(area.X, area.Y, area.Width, area.Height)).ToArray();
+        var hasPointerEvents = false;
+        foreach (var evt in document.Events)
+        {
+            if (evt.Kind is MacroEventKind.KeyDown or MacroEventKind.KeyUp)
+            {
+                continue;
+            }
+
+            hasPointerEvents = true;
+            if (!Array.Exists(bounds, area => area.Contains(evt.X, evt.Y)))
+            {
+                return PlaybackDisplayStatus.Offscreen;
+            }
+        }
+
+        if (!hasPointerEvents)
+        {
+            return PlaybackDisplayStatus.Match;
+        }
+
+        var changed = document.Displays is { Length: > 0 }
+            ? !displays.ToHashSet().SetEquals(document.Displays)
+            : document.ScreenWidth > 0 && document.ScreenHeight > 0 &&
+              (document.ScreenWidth != virtualSize.Width || document.ScreenHeight != virtualSize.Height);
+        return changed ? PlaybackDisplayStatus.Changed : PlaybackDisplayStatus.Match;
+    }
+
+    private bool ConfirmPlaybackDisplays(PlaybackDisplayStatus status)
+    {
+        if (status == PlaybackDisplayStatus.Match)
+        {
+            return true;
+        }
+
+        if (status == PlaybackDisplayStatus.Offscreen)
+        {
+            MessageDialog.Show(
+                this,
+                L.T("录制坐标超出屏幕", "Recorded points are off-screen"),
+                L.T("请恢复录制时的显示器布局后再回放。", "Restore the display layout used for recording before replaying."),
+                L.T("知道了", "OK"),
+                danger: true);
+            return false;
+        }
+
+        return MessageDialog.Show(
+            this,
+            L.T("显示器布局已变化", "Display layout has changed"),
+            L.T("继续会按原始坐标回放。请确认目标窗口和位置。", "Replay will use the original coordinates. Check the target window and position."),
+            L.T("继续回放", "Replay"),
+            L.T("取消", "Cancel"),
+            danger: true);
     }
 
     private static string GetForegroundWindowTitle()

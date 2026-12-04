@@ -173,6 +173,7 @@ internal sealed class SettingsDialog : Form
     public string StartupPage => _startupPage.SelectedIndex == 1 ? "auto" : "macro";
 
     public bool CheckUpdatesOnStartup => _checkUpdates.Checked;
+    public string? RestoreDirectory { get; private set; }
 
     public bool RecordMouseMoves => _recordMovesSetting.Checked;
 
@@ -397,13 +398,14 @@ internal sealed class SettingsDialog : Form
     private RoundedPanel BuildData()
     {
         var card = SectionCard(
-            "数据",
-            "录制记录默认保存在程序旁的 data 文件夹。删除记录会同时删除对应文件。",
-            180);
+            L.T("本地记忆", "Local memory"),
+            L.T("录制历史、设置和上次选中的宏保存在此目录。",
+                "Recordings, settings and the selected macro are stored here."),
+            188);
 
         var path = new Label
         {
-            Text = MacroStore.AppDataDirectory,
+            Text = LocalMemory.DataDirectory,
             Font = Theme.Mono,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
@@ -416,24 +418,37 @@ internal sealed class SettingsDialog : Form
 
         var open = new FlatButton
         {
-            Text = "打开数据文件夹",
+            Text = L.T("打开记忆目录", "Open memory folder"),
             Style = FlatButtonStyle.Ghost,
-            Size = new Size(164, 36),
+            Size = new Size(176, 36),
             Location = new Point(18, 118)
         };
-        open.Click += (_, _) => RecordingLibrary.OpenFolder();
+        open.Click += (_, _) => LocalMemory.OpenDirectory();
         card.Controls.Add(open);
 
-        var tip = new Label
+        var restore = new FlatButton
         {
-            Text = "备份或迁移时，复制整个 data 文件夹即可。",
-            Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(200, 125)
+            Text = L.T("恢复旧版录制", "Recover old recordings"),
+            Style = FlatButtonStyle.Ghost,
+            Size = new Size(188, 36),
+            Location = new Point(206, 118)
         };
-        card.Controls.Add(tip);
+        restore.Click += (_, _) =>
+        {
+            using var folder = new FolderBrowserDialog
+            {
+                Description = L.T("选择旧版 ClickFlow 文件夹或其中的 data 文件夹",
+                    "Choose the previous ClickFlow folder or its data folder"),
+                UseDescriptionForTitle = true,
+                ShowNewFolderButton = false
+            };
+            if (folder.ShowDialog(this) == DialogResult.OK)
+            {
+                RestoreDirectory = folder.SelectedPath;
+                DialogResult = DialogResult.Retry;
+            }
+        };
+        card.Controls.Add(restore);
 
         return card;
     }

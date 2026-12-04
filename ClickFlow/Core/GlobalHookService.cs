@@ -11,6 +11,7 @@ namespace ClickFlow.Core;
 internal sealed class GlobalHookService : IDisposable
 {
     private readonly ManualResetEventSlim _ready = new(false);
+    private readonly bool _mouseOnly;
     private Thread? _thread;
     private uint _threadId;
     private IntPtr _mouseHook;
@@ -22,6 +23,11 @@ internal sealed class GlobalHookService : IDisposable
     private bool _disposed;
 
     public event Action<RawInputEvent>? Input;
+
+    public GlobalHookService(bool mouseOnly = false)
+    {
+        _mouseOnly = mouseOnly;
+    }
 
     public bool IsRunning => _thread is { IsAlive: true } && _enabled;
 
@@ -120,15 +126,18 @@ internal sealed class GlobalHookService : IDisposable
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "无法安装鼠标监听钩子。");
             }
 
-            _keyboardHook = NativeMethods.SetWindowsHookEx(
-                NativeMethods.WH_KEYBOARD_LL,
-                _keyboardProc,
-                module,
-                0);
-
-            if (_keyboardHook == IntPtr.Zero)
+            if (!_mouseOnly)
             {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法安装键盘监听钩子。");
+                _keyboardHook = NativeMethods.SetWindowsHookEx(
+                    NativeMethods.WH_KEYBOARD_LL,
+                    _keyboardProc,
+                    module,
+                    0);
+
+                if (_keyboardHook == IntPtr.Zero)
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "无法安装键盘监听钩子。");
+                }
             }
 
             _ready.Set();

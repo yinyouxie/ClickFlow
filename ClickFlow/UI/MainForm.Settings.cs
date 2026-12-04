@@ -8,12 +8,19 @@ internal sealed partial class MainForm
     {
         if (_state != RunState.Idle)
         {
-            ShowToast("请先停止当前操作", 2);
+            ShowToast(L.T("请先停止当前操作", "Stop the current action first"), 2);
             return;
         }
 
         using var dialog = new SettingsDialog(_settings);
-        if (dialog.ShowDialog(this) != DialogResult.OK)
+        var result = dialog.ShowDialog(this);
+        if (result == DialogResult.Retry && dialog.RestoreDirectory is { } directory)
+        {
+            RunSafe(() => RestoreOldRecordingsAsync(directory));
+            return;
+        }
+
+        if (result != DialogResult.OK)
         {
             return;
         }
@@ -32,7 +39,6 @@ internal sealed partial class MainForm
         _settings.RecordMouseMoves = dialog.RecordMouseMoves;
         _settings.RestoreCursor = dialog.RestoreCursor;
         _settings.Language = dialog.Language;
-        MacroStore.SaveSettings(_settings);
         ApplySettingsToUi();
 
         if (paletteChanged)
@@ -45,8 +51,16 @@ internal sealed partial class MainForm
         }
         else
         {
-            ApplySettingsToUi();
             RefreshShell();
+        }
+
+        if (!PersistSettings())
+        {
+            return;
+        }
+
+        if (!paletteChanged)
+        {
             ShowToast(L.T("设置已保存", "Settings saved"), 2);
         }
 
@@ -61,6 +75,55 @@ internal sealed partial class MainForm
                 L.T("知道了", "OK"),
                 null,
                 danger: false);
+        }
+    }
+
+    private async Task RestoreOldRecordingsAsync(string folder)
+    {
+        if (_state != RunState.Idle)
+        {
+            return;
+        }
+
+        SetState(RunState.Saving);
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var directory = Path.GetFullPath(folder);
+                if (!LocalMemory.IsMemoryDirectory(directory))
+                {
+                    directory = Path.Combine(directory, "data");
+                }
+
+                if (!LocalMemory.IsMemoryDirectory(directory))
+                {
+                    throw new InvalidDataException(L.T("所选目录中找不到旧版 ClickFlow 数据。",
+                        "No previous ClickFlow data was found in the selected folder."));
+                }
+
+                return RecordingLibrary.RestoreFrom(directory);
+            });
+            RefreshHistory(RecordingLibrary.All);
+            var message = result.Added == 0
+                ? L.T("没有新的旧版录制可恢复", "No new recordings to recover")
+                : L.T($"已恢复 {result.Added} 条旧版录制", $"Recovered {result.Added} recordings");
+            if (result.Unreadable > 0)
+            {
+                message += L.T($" · {result.Unreadable} 个文件无法读取",
+                    $" · {result.Unreadable} files could not be read");
+            }
+            ShowToast(message, 6);
+        }
+        catch (Exception ex)
+        {
+            RefreshHistory(RecordingLibrary.All);
+            MessageDialog.Show(this, L.T("恢复未完成", "Recovery did not finish"), ex.Message,
+                L.T("知道了", "OK"), danger: true);
+        }
+        finally
+        {
+            FinishSaving();
         }
     }
 

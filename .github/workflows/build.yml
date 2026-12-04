@@ -20,7 +20,10 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Publish portable self-contained build
+      - name: Check recording and settings recovery
+        run: dotnet run --project tests/ClickFlow.Regression -c Release -- samples/demo.cfmacro
+
+      - name: Publish self-contained build
         shell: pwsh
         run: |
           dotnet publish ClickFlow/ClickFlow.csproj `
@@ -39,9 +42,8 @@ jobs:
           Copy-Item 快速开始.txt release/ClickFlow/快速开始.txt -Force
           Copy-Item samples release/ClickFlow/samples -Recurse -Force
           Copy-Item screenshots release/ClickFlow/screenshots -Recurse -Force
-          Set-Content release/ClickFlow/portable.flag "portable"
-
-          $zip = "release/ClickFlow-${{ github.ref_name }}-win-x64.zip"
+          $packageRef = $env:GITHUB_REF_NAME -replace '[^a-zA-Z0-9._-]', '-'
+          $zip = "release/ClickFlow-$packageRef-win-x64.zip"
           Compress-Archive -Path release/ClickFlow -DestinationPath $zip -CompressionLevel Optimal
           Get-FileHash $zip -Algorithm SHA256 | ForEach-Object {
             "$($_.Hash)  $(Split-Path $_.Path -Leaf)" | Set-Content "$zip.sha256"

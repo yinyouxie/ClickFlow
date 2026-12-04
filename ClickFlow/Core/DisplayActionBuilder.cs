@@ -79,7 +79,8 @@ public static class DisplayActionBuilder
 {
     public static DisplayBuildResult Build(
         IReadOnlyList<MacroEvent> events,
-        bool includePending = true)
+        bool includePending = true,
+        bool sortActions = true)
     {
         var actions = new List<DisplayAction>();
         var lastTime = events.Count == 0 ? 0 : events[^1].T;
@@ -156,7 +157,7 @@ public static class DisplayActionBuilder
                     var direction = evt.Data > 0
                         ? L.T(horizontal ? "向右" : "向上", horizontal ? "right" : "up")
                         : L.T(horizontal ? "向左" : "向下", horizontal ? "left" : "down");
-                    var notches = Math.Max(1, Math.Abs(evt.Data) / 120);
+                    var notches = (int)Math.Max(1, Math.Abs((long)evt.Data) / 120);
                     var title = L.T($"滚轮{direction}", $"Wheel {direction}");
 
                     if (actions.Count > 0)
@@ -166,8 +167,8 @@ public static class DisplayActionBuilder
                             previous.Title == title &&
                             previous.Horizontal == horizontal &&
                             evt.T - (previous.StartMs + previous.DurationMs) <= 220 &&
-                            Math.Abs(evt.X - previous.X) < 40 &&
-                            Math.Abs(evt.Y - previous.Y) < 40)
+                            Math.Abs((long)evt.X - previous.X) < 40 &&
+                            Math.Abs((long)evt.Y - previous.Y) < 40)
                         {
                             actions[^1] = previous with
                             {
@@ -175,7 +176,7 @@ public static class DisplayActionBuilder
                                 Detail = L.T(
                                     $"{evt.X}, {evt.Y} · {(horizontal ? "横向" : "竖向")}",
                                     $"{evt.X}, {evt.Y} · {(horizontal ? "horizontal" : "vertical")}"),
-                                Count = previous.Count + notches,
+                                Count = (int)Math.Min(int.MaxValue, (long)previous.Count + notches),
                                 X = evt.X,
                                 Y = evt.Y
                             };
@@ -234,7 +235,7 @@ public static class DisplayActionBuilder
                             comboParts.Count > 1 ? "组合键" : "键盘按键",
                             comboParts.Count > 1 ? "Shortcut" : "Key press"));
                     actions.Add(action);
-                    pendingKeys[vk] = new PendingKey(action, evt.T);
+                    pendingKeys[vk] = new PendingKey(actions.Count - 1, evt.T);
                     break;
                 }
                 case MacroEventKind.KeyUp:
@@ -261,23 +262,18 @@ public static class DisplayActionBuilder
                         break;
                     }
 
-                    if (pendingKeys.TryGetValue(vk, out var pending))
+                    if (pendingKeys.Remove(vk, out var pending))
                     {
-                        var index = actions.IndexOf(pending.Action);
-                        if (index >= 0)
+                        var action = actions[pending.ActionIndex];
+                        var duration = Math.Max(0, evt.T - pending.StartMs);
+                        var isCombo = action.Title.Contains(" + ");
+                        actions[pending.ActionIndex] = action with
                         {
-                            var duration = Math.Max(0, evt.T - pending.StartMs);
-                            var isCombo = pending.Action.Title.Contains(" + ");
-                            actions[index] = pending.Action with
-                            {
-                                DurationMs = duration,
-                                Detail = L.T(
-                                    (isCombo ? "组合键" : "键盘按键") + $" · {duration} ms",
-                                    (isCombo ? "Shortcut" : "Key press") + $" · {duration} ms")
-                            };
-                        }
-
-                        pendingKeys.Remove(vk);
+                            DurationMs = duration,
+                            Detail = L.T(
+                                (isCombo ? "组合键" : "键盘按键") + $" · {duration} ms",
+                                (isCombo ? "Shortcut" : "Key press") + $" · {duration} ms")
+                        };
                     }
 
                     break;
@@ -294,26 +290,24 @@ public static class DisplayActionBuilder
 
             foreach (var pending in pendingKeys.Values)
             {
-                var index = actions.IndexOf(pending.Action);
-                if (index >= 0)
+                actions[pending.ActionIndex] = actions[pending.ActionIndex] with
                 {
-                    var duration = Math.Max(0, lastTime - pending.StartMs);
-                    actions[index] = pending.Action with
-                    {
-                        DurationMs = duration,
-                        Detail = L.T(
-                            "按键未松开 · 录制结束时仍按住",
-                            "Key still held when recording ended")
-                    };
-                }
+                    DurationMs = Math.Max(0, lastTime - pending.StartMs),
+                    Detail = L.T(
+                        "按键未松开 · 录制结束时仍按住",
+                        "Key still held when recording ended")
+                };
             }
         }
 
-        actions.Sort((a, b) =>
+        if (sortActions)
         {
-            var c = a.StartMs.CompareTo(b.StartMs);
-            return c != 0 ? c : a.Kind.CompareTo(b.Kind);
-        });
+            actions.Sort((a, b) =>
+            {
+                var c = a.StartMs.CompareTo(b.StartMs);
+                return c != 0 ? c : a.Kind.CompareTo(b.Kind);
+            });
+        }
 
         return new DisplayBuildResult
         {
@@ -344,7 +338,7 @@ public static class DisplayActionBuilder
 
         if (mouse.PathLength >= 5 || straight >= 5 || mouse.MoveCount > 2)
         {
-            var distance = Math.Max((int)Math.Round(straight), (int)Math.Round(mouse.PathLength));
+            var distance = Math.Round(Math.Max(straight, mouse.PathLength));
             actions.Add(new DisplayAction(
                 mouse.DownAt,
                 duration,
@@ -400,8 +394,8 @@ public static class DisplayActionBuilder
 
     private static double Distance(int x1, int y1, int x2, int y2)
     {
-        var dx = x2 - x1;
-        var dy = y2 - y1;
+        var dx = (double)x2 - x1;
+        var dy = (double)y2 - y1;
         return Math.Sqrt(dx * dx + dy * dy);
     }
 
@@ -417,5 +411,5 @@ public static class DisplayActionBuilder
         public int MoveCount { get; set; }
     }
 
-    private sealed record PendingKey(DisplayAction Action, long StartMs);
+    private readonly record struct PendingKey(int ActionIndex, long StartMs);
 }

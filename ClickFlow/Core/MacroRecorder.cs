@@ -95,7 +95,7 @@ internal sealed class MacroRecorder : IDisposable
     {
         lock (_sync)
         {
-            return _events.ToArray().ToList();
+            return new List<MacroEvent>(_events);
         }
     }
 

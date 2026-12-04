@@ -26,6 +26,7 @@
   <ItemGroup>
     <Compile Remove="tests\**" />
     <EmbeddedResource Include="Assets\app.ico" LogicalName="ClickFlow.app.ico" />
+    <InternalsVisibleTo Include="ClickFlow.Regression" />
   </ItemGroup>
 
 </Project>

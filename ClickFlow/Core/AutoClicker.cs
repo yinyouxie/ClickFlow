@@ -40,6 +40,34 @@ internal sealed class AutoClicker
 
         try
         {
+            using var tracker = options.UseCurrentPosition && options.JitterPx > 0
+                ? new GlobalHookService(mouseOnly: true)
+                : null;
+            var anchor = new Point(options.X, options.Y);
+            var anchorLock = new object();
+            if (tracker != null)
+            {
+                tracker.Input += input =>
+                {
+                    if (input.Kind == RawInputKind.MouseMove)
+                    {
+                        lock (anchorLock)
+                        {
+                            anchor = new Point(input.X, input.Y);
+                        }
+                    }
+                };
+                if (!tracker.Start(out var error))
+                {
+                    throw new InvalidOperationException(error);
+                }
+
+                lock (anchorLock)
+                {
+                    anchor = InputInjector.GetCursorPosition();
+                }
+            }
+
             var next = Stopwatch.StartNew();
             var nextTick = 0L;
 
@@ -47,9 +75,18 @@ internal sealed class AutoClicker
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var position = options.UseCurrentPosition
-                    ? InputInjector.GetCursorPosition()
-                    : new Point(options.X, options.Y);
+                Point position;
+                if (options.UseCurrentPosition && tracker == null)
+                {
+                    position = InputInjector.GetCursorPosition();
+                }
+                else
+                {
+                    lock (anchorLock)
+                    {
+                        position = anchor;
+                    }
+                }
 
                 if (options.JitterPx > 0)
                 {
@@ -63,6 +100,7 @@ internal sealed class AutoClicker
                     InputInjector.MoveTo(position.X, position.Y);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 _downButton = options.Button;
                 InputInjector.MouseButton(options.Button, true);
                 InputInjector.MouseButton(options.Button, false);
