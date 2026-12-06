@@ -25,6 +25,7 @@ internal sealed partial class MainForm
         Invalidate(true);
         Refresh();
         RefreshShell();
-        ShowToast($"背景已切换 · {palette.Name}", 2.5);
+        var name = L.S(palette.Name);
+        ShowToast(L.T($"背景已切换 · {name}", $"Theme applied · {name}"), 2.5);
     }
 }

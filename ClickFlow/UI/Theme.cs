@@ -40,10 +40,11 @@ internal sealed record ThemePalette(
     Color Field,
     Color Border,
     Color BorderSoft,
-    Color? GradientEnd = null)
+    Color? GradientEnd = null,
+    Color? GradientMiddle = null)
 {
-    public bool HasGradient =>
-        GradientEnd.HasValue && GradientEnd.Value.ToArgb() != Bg.ToArgb();
+    public bool HasGradient => GradientEnd is { } end &&
+        (end.ToArgb() != Bg.ToArgb() || GradientMiddle is { } middle && middle.ToArgb() != Bg.ToArgb());
 
     public bool IsLight =>
         (0.299 * Bg.R + 0.587 * Bg.G + 0.114 * Bg.B) / 255.0 > 0.58;
@@ -71,6 +72,15 @@ internal static class Theme
         new ThemePalette("ocean", "深海", Hex("#07151B"), Hex("#0D2028"), Hex("#142A34"), Hex("#1B3643"), Hex("#050F13"), Hex("#254251"), Hex("#142A33")),
         new ThemePalette("white", "纯白", Hex("#FFFFFF"), Hex("#FFFFFF"), Hex("#F7F8FA"), Hex("#EEF2F7"), Hex("#F7F9FC"), Hex("#D8DEE7"), Hex("#E7EBF0")),
         new ThemePalette("ivory", "暖白", Hex("#FAF7F2"), Hex("#FFFDFC"), Hex("#F5EFE7"), Hex("#EDE5DA"), Hex("#F7F2EA"), Hex("#DDD2C4"), Hex("#ECE4D9")),
+        GradientPreset("fjord", "峡湾蓝", "#0A1A31", "#103760", "#0C414B"),
+        GradientPreset("mulberry", "桑葚紫", "#18122E", "#351D4C", "#54203D"),
+        GradientPreset("copper-dusk", "铜棕暮色", "#241318", "#452120", "#5A3923"),
+        GradientPreset("pine", "松林绿", "#0B201B", "#193D29", "#354527"),
+        GradientPreset("glacier", "冰川蓝", "#F0F8FF", "#DDEBFF", "#C6DDF7"),
+        GradientPreset("peach", "蜜桃霞", "#FFF3E7", "#FFE0D1", "#F8CED8"),
+        GradientPreset("wisteria", "紫藤雾", "#FAEEFF", "#EFE1FC", "#DCD9F9"),
+        GradientPreset("sage", "鼠尾草绿", "#F5F6E6", "#E6EEDC", "#D2E7D0"),
+        GradientPreset("honey", "蜂蜜奶油", "#FFFAE5", "#F8ECC9", "#EED9BA"),
         new ThemePalette("aurora", "极光渐变", Hex("#0B1020"), Hex("#121A2E"), Hex("#18223A"), Hex("#1F2C49"), Hex("#0A0F1B"), Hex("#2A3852"), Hex("#1B263C"), Hex("#24163F")),
         new ThemePalette("dawn", "晨曦渐变", Hex("#FFF5EF"), Hex("#FFFDFC"), Hex("#F7EFF5"), Hex("#EFE6F2"), Hex("#FFF8F3"), Hex("#E1D2D8"), Hex("#F0E6EB"), Hex("#E9F2FF")),
         new ThemePalette("mint", "薄荷渐变", Hex("#ECFBF5"), Hex("#F7FFFC"), Hex("#E3F5EF"), Hex("#D8EDEA"), Hex("#F2FCF8"), Hex("#C9E2DB"), Hex("#DDF0EA"), Hex("#E7F0FF"))
@@ -92,7 +102,6 @@ internal static class Theme
 
     public static bool IsLight { get; private set; }
     public static bool HasGradient => CurrentPalette.HasGradient;
-    public static Color GradientEnd => CurrentPalette.GradientEnd ?? Bg;
 
     private static Color _previousText = Text;
     private static Color _previousTextSoft = TextSoft;
@@ -165,7 +174,7 @@ internal static class Theme
         if (string.Equals(id, "custom", StringComparison.OrdinalIgnoreCase) &&
             customArgb != 0)
         {
-            return FromBackground("自定义", Color.FromArgb(customArgb));
+            return FromBackground(L.T("自定义背景", "Custom background"), Color.FromArgb(customArgb));
         }
 
         return Presets.FirstOrDefault(p =>
@@ -221,6 +230,19 @@ internal static class Theme
             borderSoft);
     }
 
+    private static ThemePalette GradientPreset(string id, string name, string start, string middle, string end)
+    {
+        var first = Hex(start);
+        var mid = Hex(middle);
+        return FromBackground(name, Blend(first, mid, 0.42)) with
+        {
+            Id = id,
+            Bg = first,
+            GradientMiddle = mid,
+            GradientEnd = Hex(end)
+        };
+    }
+
     public static void Apply(ThemePalette palette)
     {
         _previousText = Text;
@@ -249,8 +271,8 @@ internal static class Theme
         {
             Text = Hex("#18202D");
             TextSoft = Hex("#344054");
-            Muted = Hex("#5E6B7C");
-            MutedDim = Hex("#8793A3");
+            Muted = Hex(HasGradient ? "#4A586B" : "#5E6B7C");
+            MutedDim = Hex(HasGradient ? "#69768A" : "#8793A3");
             Accent = Hex("#D64550");
             AccentSoft = Hex("#B83240");
             Green = Hex("#0B8F63");
@@ -263,8 +285,8 @@ internal static class Theme
         {
             Text = Hex("#F2F5FA");
             TextSoft = Hex("#C5CDDB");
-            Muted = Hex("#8B96A9");
-            MutedDim = Hex("#626D7E");
+            Muted = Hex(HasGradient ? "#A9B2C4" : "#8B96A9");
+            MutedDim = Hex(HasGradient ? "#8B96A9" : "#626D7E");
             Accent = Hex("#FF6B6B");
             AccentSoft = Hex("#FF9A8A");
             Green = Hex("#46D9A0");
@@ -309,8 +331,27 @@ internal static class Theme
 
     internal static void PaintBackdrop(Graphics graphics, Rectangle bounds)
     {
-        using var brush = new LinearGradientBrush(bounds, Bg, GradientEnd, 135f);
+        using var brush = CreatePaletteBrush(CurrentPalette, bounds, 135f);
         graphics.FillRectangle(brush, bounds);
+    }
+
+    internal static Brush CreatePaletteBrush(ThemePalette palette, RectangleF bounds, float angle)
+    {
+        if (palette.GradientEnd is not { } end || !palette.HasGradient)
+        {
+            return new SolidBrush(palette.Bg);
+        }
+
+        var brush = new LinearGradientBrush(bounds, palette.Bg, end, angle);
+        if (palette.GradientMiddle is { } middle)
+        {
+            brush.InterpolationColors = new ColorBlend
+            {
+                Colors = [palette.Bg, middle, end],
+                Positions = [0f, 0.5f, 1f]
+            };
+        }
+        return brush;
     }
 
     public static void RecolorControlTree(

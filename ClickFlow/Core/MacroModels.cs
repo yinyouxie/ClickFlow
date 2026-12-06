@@ -51,7 +51,7 @@ public sealed class MacroDocument
     public int Version { get; set; } = 1;
     public string Name { get; set; } = L.T("未命名宏", "Untitled macro");
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
-    public string AppVersion { get; set; } = "1.2.5";
+    public string AppVersion { get; set; } = "1.2.6";
     public int ScreenWidth { get; set; }
     public int ScreenHeight { get; set; }
     public DisplayArea[]? Displays { get; set; }

@@ -98,9 +98,11 @@ internal static class DesktopSmoke
                 "Section backgrounds and active tab text must update together in a light theme.");
             nav.SelectedIndex = 1;
             VerifyAutoLayout(form);
-            Call(form, "ApplyTheme", Theme.Resolve("aurora", 0));
+            var fjord = Theme.Resolve("fjord", 0);
+            Call(form, "ApplyTheme", fjord);
             VerifyAutoLayout(form);
             form.Close();
+            Require(LocalMemory.LoadSettings().ThemeId == fjord.Id, "The new theme must persist across restarts.");
 
             LocalMemory.SaveSettings(new AppSettings { Language = "en-US", UiScale = 1.1 });
             using var english = new MainForm { ShowInTaskbar = false, Opacity = 0 };
@@ -129,17 +131,84 @@ internal static class DesktopSmoke
                 using var keysImage = new Bitmap(keys.Width, keys.Height);
                 keys.DrawToBitmap(keysImage, keys.ClientRectangle);
                 VerifyButtons(keys);
-                using var settings = new SettingsDialog(new AppSettings { Language = language }, _ => { }, false);
-                using var settingsImage = new Bitmap(settings.Width, settings.Height);
-                settings.DrawToBitmap(settingsImage, settings.ClientRectangle);
-                Require(Field<ClickFlow.UI.Controls.FlatButton>(settings, "_installUpdateButton").Width >= 180,
-                    "The update entry must fit its label.");
+                VerifyThemePicker(language);
             }
-            Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, compact Chinese/English layout, live theme changes, DPI {form.DeviceDpi}, page switch P95 {switches[94]:F2} ms.");
+            Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, Chinese/English layouts, 22 palette swatches, DPI {form.DeviceDpi}, page switch P95 {switches[94]:F2} ms.");
         }
         finally
         {
             root.Delete(recursive: true);
+        }
+    }
+
+    private static void VerifyThemePicker(string language)
+    {
+        var previous = Theme.CurrentPalette;
+        var recent = Theme.Resolve("peach", 0);
+        try
+        {
+            Theme.Apply(recent);
+            using var settings = new SettingsDialog(new AppSettings { Language = language }, _ => { }, false)
+            {
+                Opacity = 0
+            };
+            settings.Show();
+            Application.DoEvents();
+            var tiles = Field<IEnumerable<Control>>(settings, "_swatches").ToArray();
+            var swatches = (FlowLayoutPanel)tiles[0].Parent!;
+            var category = swatches.Parent!.Controls.OfType<SegmentedControl>().Single();
+            var viewport = Field<Panel>(settings, "_content");
+            Require(settings.SelectedPalette == recent && category.SelectedIndex == 0,
+                "A previously saved gradient must reopen in its category.");
+
+            VerifyThemeGrid(12);
+            settings.ClientSize = new Size(570 * settings.DeviceDpi / 96, 460 * settings.DeviceDpi / 96);
+            Application.DoEvents();
+            VerifyThemeGrid(12);
+            var sample = tiles.Single(tile => tile.Text == L.S("峡湾蓝"));
+            viewport.ScrollControlIntoView(sample);
+            sample.AccessibilityObject.DoDefaultAction();
+            Require(settings.SelectedPalette.Id == "fjord" &&
+                    sample.AccessibilityObject.State.HasFlag(AccessibleStates.Checked) &&
+                    Theme.CurrentPalette == recent,
+                "Activating a swatch must update the pending selection until the settings are saved.");
+            var lastGradient = tiles.Last(tile => tile.Visible);
+            viewport.ScrollControlIntoView(lastGradient);
+            var tileBounds = viewport.RectangleToClient(lastGradient.RectangleToScreen(lastGradient.ClientRectangle));
+            Require(viewport.ClientRectangle.Contains(tileBounds), "The last gradient must be reachable by vertical scrolling.");
+            category.SelectedIndex = 1;
+            VerifyThemeGrid(10);
+            Require(settings.SelectedPalette.Id == "fjord", "Browsing another category must preserve the selection.");
+            category.SelectedIndex = 0;
+            Require(sample.AccessibilityObject.State.HasFlag(AccessibleStates.Checked),
+                "The selected swatch must stay marked after switching categories.");
+            Require(Field<FlatButton>(settings, "_installUpdateButton").Width >= 180,
+                "The update entry must still fit its label.");
+
+            using var paint = new Bitmap(sample.Width, sample.Height);
+            sample.DrawToBitmap(paint, sample.ClientRectangle);
+            Require(paint.GetPixel(sample.Width / 3, 8) != paint.GetPixel(sample.Width * 2 / 3, 8),
+                "The theme swatch must render a visible gradient.");
+            using var backdrop = Theme.CreateBackdrop(new Size(240, 180));
+            Require(backdrop != null && backdrop.GetPixel(10, 90) != backdrop.GetPixel(230, 90),
+                "The window backdrop must render the gradient.");
+            settings.Close();
+
+            void VerifyThemeGrid(int expectedCount)
+            {
+                var visible = tiles.Where(tile => tile.Visible).ToArray();
+                Require(visible.Length == expectedCount && !viewport.HorizontalScroll.Visible,
+                    "The theme picker must show its full category without a horizontal scrollbar.");
+                Require(visible.All(tile => swatches.ClientRectangle.Contains(tile.Bounds)),
+                    "No theme swatch may spill past its grid.");
+                Require(visible.Select((tile, index) => visible.Skip(index + 1)
+                        .All(other => !tile.Bounds.IntersectsWith(other.Bounds))).All(fits => fits),
+                    "Theme swatches may not overlap.");
+            }
+        }
+        finally
+        {
+            Theme.Apply(previous);
         }
     }
 

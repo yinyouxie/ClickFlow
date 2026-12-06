@@ -104,8 +104,7 @@ internal sealed class SettingsDialog : Form
         {
             Dock = DockStyle.Fill,
             AutoScroll = true,
-            BackColor = Color.Transparent,
-            Padding = new Padding(0, 0, 18, 0)
+            BackColor = Color.Transparent
         };
         var content = _content;
         var flow = new FlowLayoutPanel
@@ -120,16 +119,6 @@ internal sealed class SettingsDialog : Form
             Padding = new Padding(0)
         };
         content.Controls.Add(flow);
-        content.Resize += (_, _) =>
-        {
-            var width = Math.Max(1, content.ClientSize.Width - content.Padding.Horizontal - LogicalToDeviceUnits(16));
-            flow.Width = width;
-            foreach (Control card in flow.Controls)
-            {
-                card.Width = width;
-            }
-        };
-
         var appearance = BuildAppearance(out _fontScale);
         var general = BuildGeneral(
             out _language,
@@ -149,6 +138,16 @@ internal sealed class SettingsDialog : Form
         flow.Controls.Add(BuildHotkeys(configureHotkeys));
         flow.Controls.Add(data);
         flow.Controls.Add(about);
+        content.ClientSizeChanged += (_, _) =>
+        {
+            var width = Math.Max(0, content.ClientSize.Width - LogicalToDeviceUnits(10));
+            flow.SuspendLayout();
+            foreach (Control card in flow.Controls)
+            {
+                card.Width = width;
+            }
+            flow.ResumeLayout(true);
+        };
 
         _checkUpdateButton.Click += async (_, _) => await CheckUpdatesAsync();
         _releaseButton.Click += (_, _) => UpdateChecker.OpenReleasePage(
@@ -278,20 +277,30 @@ internal sealed class SettingsDialog : Form
     {
         var card = SectionCard(
             "外观",
-            "选择背景配色和界面字号。支持纯白、浅色和渐变主题。",
-            452);
+            L.T("选择背景主题，保存后应用。", "Choose a background theme and save to apply."),
+            374);
+
+        var themeType = new SegmentedControl
+        {
+            Items = [L.T("渐变", "Gradients"), L.T("纯色", "Solid colors")],
+            SelectedIndex = _selectedPalette.HasGradient || _selectedPalette.Id == "custom" ? 0 : 1,
+            AccessibleName = L.T("主题类别", "Theme category"),
+            AccentColor = Theme.Blue,
+            Font = Theme.BodyBold,
+            Size = new Size(210, 32),
+            Location = new Point(18, 68)
+        };
 
         var swatchFlow = new FlowLayoutPanel
         {
-            Location = new Point(18, 74),
-            Size = new Size(760, 202),
+            TabStop = false,
             BackColor = Color.Transparent,
             WrapContents = true,
             AutoScroll = false,
             Padding = new Padding(0)
         };
 
-        foreach (var palette in Theme.Presets)
+        foreach (var palette in Theme.Presets.OrderBy(palette => palette.IsLight))
         {
             var swatch = new PaletteSwatch(palette)
             {
@@ -302,18 +311,28 @@ internal sealed class SettingsDialog : Form
             swatchFlow.Controls.Add(swatch);
         }
 
-        card.Controls.Add(swatchFlow);
-
         var custom = new FlatButton
         {
             Text = "自定义颜色…",
-            Style = FlatButtonStyle.Ghost,
-            Size = new Size(146, 34),
-            Location = new Point(18, 286)
+            Style = FlatButtonStyle.Outline,
+            AccentColor = Theme.Blue,
+            Icon = Glyph.Palette,
+            Font = Theme.BodySmall,
+            Size = new Size(154, 32),
+            Radius = 8
         };
         custom.Click += (_, _) => ChooseCustomColor();
-        card.Controls.Add(custom);
 
+        var fontRow = new TableLayoutPanel
+        {
+            ColumnCount = 3,
+            RowCount = 1,
+            BackColor = Color.Transparent
+        };
+        fontRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        fontRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 200));
+        fontRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        fontRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var fontLabel = new Label
         {
             Text = "界面字号",
@@ -321,31 +340,105 @@ internal sealed class SettingsDialog : Form
             ForeColor = Theme.TextSoft,
             BackColor = Color.Transparent,
             AutoSize = true,
-            Location = new Point(18, 356)
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 16, 0)
         };
-        card.Controls.Add(fontLabel);
 
         fontScale = new SegmentedControl
         {
             Items = new[] { "小", "标准", "大" },
             AccentColor = Theme.Blue,
-            Size = new Size(224, 36),
-            Location = new Point(104, 344)
+            AccessibleName = L.T("界面字号", "Font size"),
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0)
         };
-        card.Controls.Add(fontScale);
 
         var fontHint = new Label
         {
             Text = "重启后生效",
             Font = Theme.BodySmall,
-            ForeColor = Theme.MutedDim,
+            ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(344, 354)
+            AutoEllipsis = true,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(14, 0, 0, 0)
         };
-        card.Controls.Add(fontHint);
+        fontRow.Controls.Add(fontLabel, 0, 0);
+        fontRow.Controls.Add(fontScale, 1, 0);
+        fontRow.Controls.Add(fontHint, 2, 0);
+
+        card.Controls.Add(themeType);
+        card.Controls.Add(swatchFlow);
+        card.Controls.Add(custom);
+        card.Controls.Add(fontRow);
+        var laidOutWidth = -1;
+        var laidOutDpi = 0;
+        card.ClientSizeChanged += (_, _) => FitAppearance();
+        card.DpiChangedAfterParent += (_, _) =>
+        {
+            laidOutDpi = 0;
+            FitAppearance();
+        };
+        themeType.SelectedIndexChanged += (_, _) =>
+        {
+            var pagePosition = _content.AutoScrollPosition;
+            ShowThemeGroup();
+            _content.AutoScrollPosition = new Point(0, -pagePosition.Y);
+        };
+        ShowThemeGroup();
 
         return card;
+
+        void ShowThemeGroup()
+        {
+            var showGradients = themeType.SelectedIndex == 0;
+            swatchFlow.SuspendLayout();
+            foreach (var swatch in _swatches)
+            {
+                swatch.Visible = swatch.Palette.HasGradient == showGradients;
+            }
+            laidOutWidth = -1;
+            FitAppearance();
+            swatchFlow.ResumeLayout(true);
+        }
+
+        void FitAppearance()
+        {
+            if (laidOutWidth == card.ClientSize.Width && laidOutDpi == card.DeviceDpi)
+            {
+                return;
+            }
+            laidOutWidth = card.ClientSize.Width;
+            laidOutDpi = card.DeviceDpi;
+
+            int Scale(int units) => (int)Math.Round(units * laidOutDpi / 96f);
+            var inset = Scale(18);
+            var gap = Scale(8);
+            var available = Math.Max(1, laidOutWidth - 2 * inset);
+            var columns = Math.Clamp((available + gap) / (Scale(140) + gap), 1, 4);
+            var width = (available - (columns - 1) * gap) / columns;
+            var height = Scale(46);
+            var tiles = _swatches.Where(swatch => swatch.Palette.HasGradient == (themeType.SelectedIndex == 0)).ToArray();
+            var rows = (tiles.Length + columns - 1) / columns;
+
+            swatchFlow.SuspendLayout();
+            swatchFlow.SetBounds(inset, Scale(112), available, rows * height + (rows - 1) * gap);
+            for (var index = 0; index < tiles.Length; ++index)
+            {
+                var lastColumn = index % columns == columns - 1;
+                var lastRow = index / columns == rows - 1;
+                tiles[index].Size = new Size(width, height);
+                tiles[index].Margin = new Padding(0, 0, lastColumn ? 0 : gap, lastRow ? 0 : gap);
+            }
+            swatchFlow.ResumeLayout(true);
+            themeType.SetBounds(inset, Scale(68), Scale(210), Scale(32));
+            custom.Size = new Size(Scale(154), Scale(32));
+            custom.Location = new Point(inset, swatchFlow.Bottom + Scale(12));
+            fontRow.ColumnStyles[1].Width = Scale(200);
+            fontRow.SetBounds(inset, custom.Bottom + Scale(14), available, Scale(36));
+            card.Height = fontRow.Bottom + Scale(18);
+        }
     }
 
     private RoundedPanel BuildGeneral(
@@ -616,11 +709,7 @@ internal sealed class SettingsDialog : Form
             return;
         }
 
-        _selectedPalette = Theme.FromBackground("自定义背景", dialog.Color);
-        foreach (var swatch in _swatches)
-        {
-            swatch.Selected = false;
-        }
+        SelectPalette(Theme.FromBackground(L.T("自定义背景", "Custom background"), dialog.Color));
     }
 
     private async Task CheckUpdatesAsync()
@@ -750,19 +839,19 @@ internal sealed class SettingsDialog : Form
         public PaletteSwatch(ThemePalette palette)
         {
             Palette = palette;
-            Text = palette.Name;
-            Size = new Size(178, 48);
-            Margin = new Padding(0, 0, 8, 8);
+            Text = L.S(palette.Name);
             Cursor = Cursors.Hand;
-            Font = Theme.BodySmall;
-            AccessibleRole = AccessibleRole.PushButton;
-            AccessibleName = palette.Name;
+            Font = Theme.BodyBold;
+            AccessibleRole = AccessibleRole.RadioButton;
+            AccessibleName = Text;
+            TabStop = true;
             SetStyle(
                 ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer |
                 ControlStyles.UserPaint |
                 ControlStyles.SupportsTransparentBackColor |
-                ControlStyles.ResizeRedraw,
+                ControlStyles.ResizeRedraw |
+                ControlStyles.Selectable,
                 true);
             BackColor = Color.Transparent;
         }
@@ -783,49 +872,109 @@ internal sealed class SettingsDialog : Form
 
                 _selected = value;
                 Invalidate();
+                if (IsHandleCreated)
+                {
+                    AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+                }
             }
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance() => new SwatchAccessibleObject(this);
+
+        private sealed class SwatchAccessibleObject(PaletteSwatch owner) : ControlAccessibleObject(owner)
+        {
+            public override AccessibleStates State =>
+                base.State | (owner.Selected ? AccessibleStates.Checked : AccessibleStates.None);
+
+            public override string? DefaultAction => L.T("选择", "Select");
+
+            public override void DoDefaultAction()
+            {
+                if (owner.Enabled && owner.Visible)
+                {
+                    owner.Focus();
+                    owner.OnClick(EventArgs.Empty);
+                }
+            }
+        }
+
+        protected override bool IsInputKey(Keys keyData) =>
+            keyData is Keys.Enter or Keys.Space || base.IsInputKey(keyData);
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode is Keys.Enter or Keys.Space)
+            {
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                OnClick(EventArgs.Empty);
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) Focus();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnGotFocus(e);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            Invalidate();
+            base.OnLostFocus(e);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (Width < 3 || Height < 3)
+            {
+                return;
+            }
+
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var rect = new RectangleF(1, 1, Width - 2, Height - 2);
-            using (var path = Theme.Rounded(rect, 10))
-            using (var brush = new SolidBrush(Palette.Bg))
+            var radius = LogicalToDeviceUnits(9);
+            using (var brush = Theme.CreatePaletteBrush(Palette, rect, 0f))
             {
-                e.Graphics.FillPath(brush, path);
+                Theme.FillRounded(e.Graphics, rect, radius, brush);
             }
 
             Theme.DrawRounded(
                 e.Graphics,
                 rect,
-                10,
+                radius,
                 _selected ? Theme.Blue : Theme.Border,
-                _selected ? 2f : 1f);
+                _selected ? LogicalToDeviceUnits(2) : 1f);
 
-            using (var swatch = new SolidBrush(Palette.Border))
-            {
-                e.Graphics.FillEllipse(swatch, 12, Height / 2f - 7, 14, 14);
-            }
-
-            var swatchText = Theme.Contrast(Palette.Bg);
+            var swatchText = Palette.IsLight ? Theme.Hex("#18202D") : Color.White;
+            var textLeft = LogicalToDeviceUnits(11);
             TextRenderer.DrawText(
                 e.Graphics,
-                L.S(Palette.Name),
+                Text,
                 Font,
-                new Rectangle(34, 0, Width - 46, Height),
+                new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft - LogicalToDeviceUnits(28)), Height),
                 swatchText,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis |
+                TextFormatFlags.NoPrefix);
 
             if (_selected)
             {
-                Theme.DrawGlyph(
-                    e.Graphics,
-                    Glyph.Check,
-                    new RectangleF(Width - 24, Height / 2f - 7, 14, 14),
-                    swatchText,
-                    2f);
+                var size = LogicalToDeviceUnits(17);
+                var badge = new RectangleF(Width - size - LogicalToDeviceUnits(7), (Height - size) / 2f, size, size);
+                Theme.FillRounded(e.Graphics, badge, size / 2f, Theme.Alpha(swatchText, 35));
+                Theme.DrawGlyph(e.Graphics, Glyph.Check, RectangleF.Inflate(badge, -2, -2), swatchText, 1.8f);
+            }
+
+            if (Focused && ShowFocusCues)
+            {
+                Theme.DrawRounded(e.Graphics, RectangleF.Inflate(rect, -3, -3), radius - 2, swatchText);
             }
         }
     }
