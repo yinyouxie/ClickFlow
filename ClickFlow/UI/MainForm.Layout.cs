@@ -28,12 +28,20 @@ internal sealed partial class MainForm
     private Label _historyEmpty = null!;
     private FlatButton _importButton = null!;
     private FlatButton _folderButton = null!;
+    private TextBox _historySearch = null!;
+    private FlatButton _historyEdit = null!;
+    private FlatButton _historyMore = null!;
+    private FlatButton _historyPrevious = null!;
+    private FlatButton _historyNext = null!;
+    private Label _historyPageLabel = null!;
     private Label _stopHintLabel = null!;
     private Label _captureHintLabel = null!;
     private Label _autoFooterHint = null!;
 
     private SegmentedControl _autoPositionSeg = null!;
     private SegmentedControl _autoButtonSeg = null!;
+    private SegmentedControl _autoClickType = null!;
+    private FlatButton _autoPresetsButton = null!;
     private NumberStepper _autoX = null!;
     private NumberStepper _autoY = null!;
     private NumberStepper _autoInterval = null!;
@@ -313,7 +321,7 @@ internal sealed partial class MainForm
 
     private TableLayoutPanel BuildLeftAuto()
     {
-        var panel = SidebarGrid(144, 10, 190, 8, 32);
+        var panel = SidebarGrid(144, 10, 226, 8, 32);
         panel.Controls.Add(BuildAutoPositionCard(), 0, 0);
         panel.Controls.Add(BuildAutoParametersCard(), 0, 2);
         panel.Controls.Add(NoteCard(L.T(
@@ -384,8 +392,15 @@ internal sealed partial class MainForm
     private RoundedPanel BuildAutoParametersCard()
     {
         var card = ContentCard();
-        var table = FieldGrid(22, 36, 36, 36, 36);
-        AddSpanningRow(table, UiLabel("连点参数", Theme.LabelBold, Theme.Text), 0);
+        var table = FieldGrid(30, 34, 34, 34, 34, 34);
+        var header = LayoutGrid(2, 1);
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.Controls.Add(UiLabel("连点参数", Theme.LabelBold, Theme.Text), 0, 0);
+        _autoPresetsButton = HistoryButton(L.T("方案", "Presets"), 78);
+        _autoPresetsButton.Height = 27;
+        header.Controls.Add(_autoPresetsButton, 1, 0);
+        AddSpanningRow(table, header, 0);
 
         _autoButtonSeg = new SegmentedControl
         {
@@ -393,23 +408,31 @@ internal sealed partial class MainForm
             AccentColor = Theme.Green,
             Font = Theme.BodySmall
         };
+        _autoClickType = new SegmentedControl
+        {
+            Items = [L.T("单击", "Single"), L.T("双击", "Double")],
+            AccentColor = Theme.Green, Font = Theme.BodySmall
+        };
         _autoInterval = new NumberStepper { Min = 10, Max = 60000, Step = 10, Value = 100, Suffix = "ms" };
         _autoCount = new NumberStepper { Max = 999999, Suffix = L.T("次", "×"), ZeroText = "∞" };
         _autoJitter = new NumberStepper { Max = 50, Suffix = "px" };
 
         AddField(table, 1, "鼠标键", _autoButtonSeg);
-        AddField(table, 2, "点击间隔", _autoInterval);
-        AddField(table, 3, "点击次数", _autoCount);
-        AddField(table, 4, "随机偏移", _autoJitter);
+        AddField(table, 2, L.T("点击方式", "Click type"), _autoClickType);
+        AddField(table, 3, "点击间隔", _autoInterval);
+        AddField(table, 4, "点击次数", _autoCount);
+        AddField(table, 5, "随机偏移", _autoJitter);
         card.Controls.Add(table);
         return card;
     }
 
     private TableLayoutPanel BuildRightMacro()
     {
-        var panel = LayoutGrid(1, 2);
+        var panel = LayoutGrid(1, 4);
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
 
         var toolbar = LayoutGrid(5, 1);
         toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -451,6 +474,23 @@ internal sealed partial class MainForm
         toolbar.Controls.Add(_importButton, 3, 0);
         toolbar.Controls.Add(_folderButton, 4, 0);
 
+        var filters = LayoutGrid(3, 1);
+        filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        filters.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        filters.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var searchLabel = L.T("搜索录制名称", "Search recordings");
+        _historySearch = EditorDialogLayout.TextInput(searchLabel);
+        _historySearch.Font = Theme.Body;
+        _historySearch.PlaceholderText = searchLabel;
+        _historySearch.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        _historySearch.Dock = DockStyle.None;
+        _historySearch.Margin = new Padding(0, 0, 8, 4);
+        _historyEdit = HistoryButton(L.T("编辑录制", "Edit recording"), 117);
+        _historyMore = HistoryButton(L.T("更多", "More"), 66);
+        filters.Controls.Add(_historySearch, 0, 0);
+        filters.Controls.Add(_historyEdit, 1, 0);
+        filters.Controls.Add(_historyMore, 2, 0);
+
         var history = ContentCard();
         history.Padding = new Padding(8);
         _historyFlow = new FlowLayoutPanel
@@ -471,10 +511,31 @@ internal sealed partial class MainForm
         history.Controls.Add(_historyFlow);
         history.Controls.Add(_historyEmpty);
 
+        var pagination = LayoutGrid(4, 1);
+        pagination.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        pagination.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        pagination.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        pagination.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _historyPrevious = HistoryButton(L.T("上一页", "Previous"), 84);
+        _historyNext = HistoryButton(L.T("下一页", "Next"), 76);
+        _historyPageLabel = UiLabel(string.Empty, Theme.BodySmall, Theme.Muted, autoWidth: true);
+        _historyPageLabel.Margin = new Padding(8, 0, 8, 0);
+        pagination.Controls.Add(_historyPrevious, 1, 0);
+        pagination.Controls.Add(_historyPageLabel, 2, 0);
+        pagination.Controls.Add(_historyNext, 3, 0);
+
         panel.Controls.Add(toolbar, 0, 0);
-        panel.Controls.Add(history, 0, 1);
+        panel.Controls.Add(filters, 0, 1);
+        panel.Controls.Add(history, 0, 2);
+        panel.Controls.Add(pagination, 0, 3);
         return panel;
     }
+
+    private static FlatButton HistoryButton(string text, int width) => new()
+    {
+        Text = text, Style = FlatButtonStyle.Ghost, Size = new Size(width, 30),
+        Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 4, 0), Font = Theme.BodySmall
+    };
 
     private RoundedPanel BuildRightAuto()
     {

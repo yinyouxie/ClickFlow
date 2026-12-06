@@ -1,10 +1,11 @@
+using ClickFlow.Core;
 using ClickFlow.UI.Controls;
 
 namespace ClickFlow.UI;
 
 internal sealed class HelpDialog : Form
 {
-    public HelpDialog()
+    public HelpDialog(Func<HotkeyAction, string> keyLabel)
     {
         SuspendLayout();
         Text = "使用帮助 · 轻录";
@@ -38,7 +39,7 @@ internal sealed class HelpDialog : Form
             Height = 26
         };
 
-        var hotkeyCard = BuildHotkeyCard();
+        var hotkeyCard = BuildHotkeyCard(keyLabel);
         hotkeyCard.Dock = DockStyle.Top;
         hotkeyCard.Height = 260;
 
@@ -63,10 +64,10 @@ internal sealed class HelpDialog : Form
             L.T(
                 "轻录使用 Windows 标准输入注入，无法操作以管理员权限运行的窗口、UAC 安全桌面、锁屏界面，\n" +
                 "也无法绕过部分游戏或安全软件的反作弊限制。需要操作管理员窗口时，请以管理员身份启动轻录。\n" +
-                "如果 F1–F5 被其它软件占用，轻录会自动改用 Ctrl+F1–F5；回放时按 F3/Esc 或点击顶部急停。\n" +
+                "可在设置中自定义快捷键。回放时按 Esc 或点击顶部急停。\n" +
                 "每次录制都会自动进入录制历史；删除记录会同时删除本地文件。",
                 "ClickFlow uses standard Windows input injection. It cannot operate elevated windows, the UAC secure desktop or the lock screen, and some games/security tools block simulated input. Run ClickFlow as administrator when needed.\n" +
-                "If F1–F5 are occupied, ClickFlow automatically uses Ctrl+F1–F5. Press F3/Esc or click Stop above during playback.\n" +
+                "Customize shortcuts in Settings. Press Esc or click Stop above during playback.\n" +
                 "Every recording is saved to History; deleting it also deletes the local file."));
         limits.Dock = DockStyle.Fill;
 
@@ -105,7 +106,7 @@ internal sealed class HelpDialog : Form
 
 
 
-    private static RoundedPanel BuildHotkeyCard()
+    private static RoundedPanel BuildHotkeyCard(Func<HotkeyAction, string> keyLabel)
     {
         var card = new RoundedPanel
         {
@@ -122,7 +123,7 @@ internal sealed class HelpDialog : Form
             ColumnCount = 2,
             RowCount = 7
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (var i = 0; i < 7; i++)
         {
@@ -140,11 +141,11 @@ internal sealed class HelpDialog : Form
         table.Controls.Add(heading, 0, 0);
         table.SetColumnSpan(heading, 2);
 
-        AddHotkeyRow(table, 1, "F1", "开始 / 停止录制");
-        AddHotkeyRow(table, 2, "F2", "开始 / 停止回放");
-        AddHotkeyRow(table, 3, "F3", "紧急停止（录制、回放、连点全部停止）");
-        AddHotkeyRow(table, 4, "F4", "开始 / 停止自动连点");
-        AddHotkeyRow(table, 5, "F5", "捕获当前鼠标坐标");
+        AddHotkeyRow(table, 1, keyLabel(HotkeyAction.Record), "开始 / 停止录制");
+        AddHotkeyRow(table, 2, keyLabel(HotkeyAction.Play), "开始 / 停止回放");
+        AddHotkeyRow(table, 3, keyLabel(HotkeyAction.Stop), "紧急停止（录制、回放、连点全部停止）");
+        AddHotkeyRow(table, 4, keyLabel(HotkeyAction.AutoClick), "开始 / 停止自动连点");
+        AddHotkeyRow(table, 5, keyLabel(HotkeyAction.Capture), "捕获当前鼠标坐标");
         AddHotkeyRow(table, 6, "Ctrl+H", "打开使用帮助");
 
         card.Controls.Add(table);

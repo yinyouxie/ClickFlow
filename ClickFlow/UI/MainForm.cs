@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using ClickFlow.Core;
 using ClickFlow.UI.Controls;
@@ -7,18 +6,6 @@ namespace ClickFlow.UI;
 
 internal sealed partial class MainForm : Form
 {
-    private const int HotkeyRecord = 0x5A01;
-    private const int HotkeyPlay = 0x5A02;
-    private const int HotkeyStop = 0x5A03;
-    private const int HotkeyAuto = 0x5A04;
-    private const int HotkeyCapture = 0x5A05;
-    private const int HotkeyRecordAlt = 0x5A11;
-    private const int HotkeyPlayAlt = 0x5A12;
-    private const int HotkeyStopAlt = 0x5A13;
-    private const int HotkeyAutoAlt = 0x5A14;
-    private const int HotkeyCaptureAlt = 0x5A15;
-    private const int HotkeyStopF6 = 0x5A16;
-
     private static readonly int[] DelayValues = { 0, 3, 5 };
     private static readonly TimeSpan ToastDuration = TimeSpan.FromSeconds(4);
 
@@ -61,18 +48,6 @@ internal sealed partial class MainForm : Form
     private BufferedGraphics? _backdrop;
     private Size _backdropSize;
 
-    private bool _hotkeyRecord;
-    private bool _hotkeyPlay;
-    private bool _hotkeyStop;
-    private bool _hotkeyAuto;
-    private bool _hotkeyCapture;
-    private bool _hotkeyRecordAlt;
-    private bool _hotkeyPlayAlt;
-    private bool _hotkeyStopAlt;
-    private bool _hotkeyAutoAlt;
-    private bool _hotkeyCaptureAlt;
-    private bool _hotkeyStopF6;
-
     public MainForm(string? initialFile = null, string? memoryWarning = null)
     {
         _initialFile = initialFile;
@@ -106,17 +81,6 @@ internal sealed partial class MainForm : Form
         UpdateUiEnabled();
         RefreshShell();
     }
-
-    private string RecordKeyLabel => _hotkeyRecord ? "F1" : _hotkeyRecordAlt ? "Ctrl+F1" : "—";
-    private string PlayKeyLabel => _hotkeyPlay ? "F2" : _hotkeyPlayAlt ? "Ctrl+F2" : "—";
-    private string StopKeyLabel => _hotkeyStop ? "F3" : _hotkeyStopAlt ? "Ctrl+F3" : _hotkeyStopF6 ? "F6" : "—";
-    private string PlaybackStopKeys => _hotkeyStopF6 ? "F6 / Esc" : "F3 / Esc";
-    private string AutoKeyLabel => _hotkeyAuto ? "F4" : _hotkeyAutoAlt ? "Ctrl+F4" : "—";
-    private string CaptureKeyLabel => _hotkeyCapture ? "F5" : _hotkeyCaptureAlt ? "Ctrl+F5" : "—";
-    private bool StopHotkeyAvailable => _hotkeyStop || _hotkeyStopAlt || _hotkeyStopF6;
-    private bool RecordHotkeyAvailable => _hotkeyRecord || _hotkeyRecordAlt;
-    private bool PlayHotkeyAvailable => _hotkeyPlay || _hotkeyPlayAlt;
-    private bool AutoHotkeyAvailable => _hotkeyAuto || _hotkeyAutoAlt;
 
     private enum RunState
     {
@@ -196,26 +160,7 @@ internal sealed partial class MainForm : Form
 
 
 
-        var missing = new List<string>();
-        if (!RecordHotkeyAvailable) missing.Add("F1/Ctrl+F1");
-        if (!PlayHotkeyAvailable) missing.Add("F2/Ctrl+F2");
-        if (!StopHotkeyAvailable) missing.Add("F3/Ctrl+F3/F6");
-        if (!AutoHotkeyAvailable) missing.Add("F4/Ctrl+F4");
-        if (!_hotkeyCapture && !_hotkeyCaptureAlt) missing.Add("F5/Ctrl+F5");
-        if (missing.Count > 0)
-        {
-            ShowToast(L.T(
-                "快捷键被占用：" + string.Join("、", missing) + "，仍可使用窗口按钮",
-                "Hotkeys occupied: " + string.Join(", ", missing) + "; window buttons still work"), 9);
-        }
-        else if (!_hotkeyRecord || !_hotkeyPlay || !_hotkeyStop ||
-                 !_hotkeyAuto || !_hotkeyCapture)
-        {
-            ShowToast(L.T(
-                $"部分 F 键被占用 · 已启用备用键 · {StopKeyLabel} 急停",
-                $"Some function keys are occupied · fallbacks enabled · {StopKeyLabel} stops"), 8);
-        }
-
+        WarnAboutHotkeys();
         UpdateHotkeyLabels();
         RefreshShell();
     }
@@ -293,6 +238,14 @@ internal sealed partial class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == (Keys.Control | Keys.F) && _state == RunState.Idle)
+        {
+            SwitchMode(AppMode.Macro);
+            _historySearch.Focus();
+            _historySearch.SelectAll();
+            return true;
+        }
+
         if (keyData == (Keys.Control | Keys.O))
         {
             ImportMacroDialog();
@@ -320,112 +273,16 @@ internal sealed partial class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    private void RegisterHotkeys()
-    {
-        if (Handle == IntPtr.Zero)
-        {
-            return;
-        }
-
-        UnregisterHotkeys();
-
-        _hotkeyRecord = NativeMethods.RegisterHotKey(
-            Handle, HotkeyRecord, NativeMethods.MOD_NOREPEAT, (uint)Keys.F1);
-        var recordError = _hotkeyRecord ? 0 : Marshal.GetLastWin32Error();
-        _hotkeyRecordAlt = !_hotkeyRecord && NativeMethods.RegisterHotKey(
-            Handle,
-            HotkeyRecordAlt,
-            NativeMethods.MOD_CONTROL | NativeMethods.MOD_NOREPEAT,
-            (uint)Keys.F1);
-
-        _hotkeyPlay = NativeMethods.RegisterHotKey(
-            Handle, HotkeyPlay, NativeMethods.MOD_NOREPEAT, (uint)Keys.F2);
-        var playError = _hotkeyPlay ? 0 : Marshal.GetLastWin32Error();
-        _hotkeyPlayAlt = !_hotkeyPlay && NativeMethods.RegisterHotKey(
-            Handle,
-            HotkeyPlayAlt,
-            NativeMethods.MOD_CONTROL | NativeMethods.MOD_NOREPEAT,
-            (uint)Keys.F2);
-
-        _hotkeyStop = NativeMethods.RegisterHotKey(
-            Handle, HotkeyStop, NativeMethods.MOD_NOREPEAT, (uint)Keys.F3);
-        var stopError = _hotkeyStop ? 0 : Marshal.GetLastWin32Error();
-        _hotkeyStopAlt = !_hotkeyStop && NativeMethods.RegisterHotKey(
-            Handle,
-            HotkeyStopAlt,
-            NativeMethods.MOD_CONTROL | NativeMethods.MOD_NOREPEAT,
-            (uint)Keys.F3);
-        _hotkeyStopF6 = !_hotkeyStop && !_hotkeyStopAlt && NativeMethods.RegisterHotKey(
-            Handle, HotkeyStopF6, NativeMethods.MOD_NOREPEAT, (uint)Keys.F6);
-
-        _hotkeyAuto = NativeMethods.RegisterHotKey(
-            Handle, HotkeyAuto, NativeMethods.MOD_NOREPEAT, (uint)Keys.F4);
-        var autoError = _hotkeyAuto ? 0 : Marshal.GetLastWin32Error();
-        _hotkeyAutoAlt = !_hotkeyAuto && NativeMethods.RegisterHotKey(
-            Handle,
-            HotkeyAutoAlt,
-            NativeMethods.MOD_CONTROL | NativeMethods.MOD_NOREPEAT,
-            (uint)Keys.F4);
-
-        _hotkeyCapture = NativeMethods.RegisterHotKey(
-            Handle, HotkeyCapture, NativeMethods.MOD_NOREPEAT, (uint)Keys.F5);
-        var captureError = _hotkeyCapture ? 0 : Marshal.GetLastWin32Error();
-        _hotkeyCaptureAlt = !_hotkeyCapture && NativeMethods.RegisterHotKey(
-            Handle,
-            HotkeyCaptureAlt,
-            NativeMethods.MOD_CONTROL | NativeMethods.MOD_NOREPEAT,
-            (uint)Keys.F5);
-
-        try
-        {
-            Directory.CreateDirectory(LocalMemory.DataDirectory);
-            File.WriteAllText(
-                Path.Combine(LocalMemory.DataDirectory, "hotkeys.log"),
-                $"F1={_hotkeyRecord} ({recordError}) Ctrl+F1={_hotkeyRecordAlt}\r\n" +
-                $"F2={_hotkeyPlay} Ctrl+F2={_hotkeyPlayAlt}\r\n" +
-                $"F3={_hotkeyStop} ({stopError}) Ctrl+F3={_hotkeyStopAlt} F6={_hotkeyStopF6}\r\n" +
-                $"F4={_hotkeyAuto} Ctrl+F4={_hotkeyAutoAlt}\r\n" +
-                $"F5={_hotkeyCapture} Ctrl+F5={_hotkeyCaptureAlt}\r\n");
-        }
-        catch
-        {
-            // Diagnostics only.
-        }
-
-        UpdateHotkeyLabels();
-    }
-
-    private void UnregisterHotkeys()
-    {
-        if (Handle == IntPtr.Zero)
-        {
-            return;
-        }
-
-        NativeMethods.UnregisterHotKey(Handle, HotkeyRecord);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyPlay);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyStop);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyAuto);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyCapture);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyRecordAlt);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyPlayAlt);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyStopAlt);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyAutoAlt);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyCaptureAlt);
-        NativeMethods.UnregisterHotKey(Handle, HotkeyStopF6);
-    }
-
     private void HandleHotkey(int id)
     {
-        if (_closing || _state is RunState.Loading or RunState.Saving)
+        if (_closing || !NativeMethods.IsWindowEnabled(Handle) || _state is RunState.Loading or RunState.Saving)
         {
             return;
         }
 
-        switch (id)
+        switch ((HotkeyAction)(id - FirstHotkeyId))
         {
-            case HotkeyRecord:
-            case HotkeyRecordAlt:
+            case HotkeyAction.Record:
                 if (_state == RunState.Recording)
                 {
                     RunSafe(() => StopRecordingAsync());
@@ -440,8 +297,7 @@ internal sealed partial class MainForm : Form
                 }
 
                 break;
-            case HotkeyPlay:
-            case HotkeyPlayAlt:
+            case HotkeyAction.Play:
                 if (_state == RunState.Playing)
                 {
                     StopEverything();
@@ -456,13 +312,10 @@ internal sealed partial class MainForm : Form
                 }
 
                 break;
-            case HotkeyStop:
-            case HotkeyStopAlt:
-            case HotkeyStopF6:
+            case HotkeyAction.Stop:
                 StopEverything();
                 break;
-            case HotkeyAuto:
-            case HotkeyAutoAlt:
+            case HotkeyAction.AutoClick:
                 if (_state is RunState.AutoClicking or RunState.Preparing)
                 {
                     StopEverything();
@@ -478,8 +331,7 @@ internal sealed partial class MainForm : Form
                 }
 
                 break;
-            case HotkeyCapture:
-            case HotkeyCaptureAlt:
+            case HotkeyAction.Capture:
                 if (_state == RunState.Idle)
                 {
                     CaptureCursorPosition(switchToAuto: true);
@@ -629,13 +481,14 @@ internal sealed partial class MainForm : Form
             : _autoClicker.Count > 0
                 ? L.T("已停止", "Stopped")
                 : L.T("准备就绪", "Ready");
-        _autoPulse.Detail = _state == RunState.AutoClicking
-            ? L.T(
-                $"每 {_autoInterval.Value} ms 点击一次 · 按 {StopKeyLabel} 停止",
-                $"Click every {_autoInterval.Value} ms · {StopKeyLabel} to stop")
-            : L.T(
-                $"按 {AutoKeyLabel} 开始连点，{StopKeyLabel} 随时停止",
-                $"Press {AutoKeyLabel} to start; {StopKeyLabel} stops");
+        var doubleClick = _autoClickType.SelectedIndex == 1;
+        var interval = doubleClick ? AutoClicker.DoubleClickTiming(_autoInterval.Value).GroupInterval : _autoInterval.Value;
+        _autoPulse.IsDoubleClickMode = doubleClick;
+        _autoPulse.Detail = _state == RunState.AutoClicking || doubleClick
+            ? doubleClick
+                ? L.T($"每 {interval} ms 双击一组 · {StopKeyLabel} 停止", $"Double click every {interval} ms · {StopKeyLabel} stops")
+                : L.T($"每 {interval} ms 点击一次 · {StopKeyLabel} 停止", $"Click every {interval} ms · {StopKeyLabel} stops")
+            : L.T($"按 {AutoKeyLabel} 开始连点，{StopKeyLabel} 随时停止", $"Press {AutoKeyLabel} to start; {StopKeyLabel} stops");
         _autoPulse.PositionText = _autoPositionSeg.SelectedIndex == 0
             ? L.T("当前位置 · 跟随鼠标", "Current position · follow cursor")
             : L.T(
@@ -748,6 +601,7 @@ internal sealed partial class MainForm : Form
         _recordCard.Enabled = idle || _state == RunState.Recording;
         _importButton.Enabled = idle;
         _folderButton.Enabled = idle;
+        UpdateHistoryControls();
         _settingsButton.Enabled = idle;
         _nav.Enabled = idle;
 
@@ -768,6 +622,8 @@ internal sealed partial class MainForm : Form
 
         _autoPositionSeg.Enabled = idle;
         _autoButtonSeg.Enabled = idle;
+        _autoClickType.Enabled = idle;
+        _autoPresetsButton.Enabled = idle;
         _autoX.Enabled = idle;
         _autoY.Enabled = idle;
         _autoInterval.Enabled = idle;
@@ -815,6 +671,14 @@ internal sealed partial class MainForm : Form
         _restoreCursorCheck.Checked = _settings.RestoreCursor;
         _recorder.RecordMouseMoves = _settings.RecordMouseMoves;
 
+        ApplyAutoSettings();
+
+        _suppressUi = false;
+        UpdateCoordinateControls();
+    }
+
+    private void ApplyAutoSettings()
+    {
         _autoPositionSeg.SelectedIndex = _settings.AutoUseCurrentPosition ? 0 : 1;
         _autoX.Value = Math.Clamp(_settings.AutoX, _autoX.Min, _autoX.Max);
         _autoY.Value = Math.Clamp(_settings.AutoY, _autoY.Min, _autoY.Max);
@@ -822,9 +686,7 @@ internal sealed partial class MainForm : Form
         _autoInterval.Value = Math.Clamp(_settings.AutoIntervalMs, _autoInterval.Min, _autoInterval.Max);
         _autoCount.Value = Math.Clamp(_settings.AutoCount, _autoCount.Min, _autoCount.Max);
         _autoJitter.Value = Math.Clamp(_settings.AutoJitterPx, _autoJitter.Min, _autoJitter.Max);
-
-        _suppressUi = false;
-        UpdateCoordinateControls();
+        _autoClickType.SelectedIndex = _settings.AutoDoubleClick ? 1 : 0;
     }
 
     private void CollectSettings()
@@ -833,6 +695,11 @@ internal sealed partial class MainForm : Form
         _settings.LoopCount = _loopStepper.Value;
         _settings.RecordMouseMoves = _recordMovesCheck.Checked;
         _settings.RestoreCursor = _restoreCursorCheck.Checked;
+        CollectAutoSettings();
+    }
+
+    private void CollectAutoSettings()
+    {
         _settings.AutoUseCurrentPosition = _autoPositionSeg.SelectedIndex == 0;
         _settings.AutoX = _autoX.Value;
         _settings.AutoY = _autoY.Value;
@@ -840,6 +707,7 @@ internal sealed partial class MainForm : Form
         _settings.AutoIntervalMs = _autoInterval.Value;
         _settings.AutoCount = _autoCount.Value;
         _settings.AutoJitterPx = _autoJitter.Value;
+        _settings.AutoDoubleClick = _autoClickType.SelectedIndex == 1;
     }
 
     private void ScheduleSettingsSave()

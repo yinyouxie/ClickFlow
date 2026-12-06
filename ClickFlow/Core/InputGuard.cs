@@ -13,8 +13,6 @@ namespace ClickFlow.Core;
 /// </summary>
 internal sealed class InputGuard : IDisposable
 {
-    private const int VkF3 = 0x72;
-    private const int VkF6 = 0x75;
     private const int VkEscape = 0x1B;
 
     private readonly object _areaLock = new();
@@ -32,7 +30,9 @@ internal sealed class InputGuard : IDisposable
     private Func<bool>? _blockMovementWhen;
 
     private Action? _requestStop;
-    private bool _useF6;
+    private readonly HotkeyChordState _chord = new();
+    private HotkeyBinding _stopBinding;
+    private HotkeyBinding _playBinding;
 
     public bool IsRunning => _thread is { IsAlive: true } && _enabled;
 
@@ -40,7 +40,8 @@ internal sealed class InputGuard : IDisposable
         IEnumerable<Rectangle> stopAreas,
         Func<bool>? blockMovementWhen,
         Action requestStop,
-        bool useF6,
+        HotkeyBinding stopBinding,
+        HotkeyBinding playBinding,
         out string error)
     {
         error = string.Empty;
@@ -52,7 +53,9 @@ internal sealed class InputGuard : IDisposable
 
         _blockMovementWhen = blockMovementWhen;
         _requestStop = requestStop;
-        _useF6 = useF6;
+        _stopBinding = stopBinding;
+        _playBinding = playBinding;
+        _chord.Reset(readCurrent: true);
         if (_thread is { IsAlive: true })
         {
             UpdateStopAreas(stopAreas);
@@ -261,9 +264,13 @@ internal sealed class InputGuard : IDisposable
                 if ((info.flags & NativeMethods.LLKHF_INJECTED) == 0)
                 {
                     var message = wParam.ToInt32();
-                    if (info.vkCode is VkF3 or VkEscape || (_useF6 && info.vkCode == VkF6))
+                    var down = message is NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN;
+                    var key = (int)info.vkCode;
+                    _chord.Update(key, down);
+                    var chord = new HotkeyBinding(key, _chord.Modifiers);
+                    if (key == VkEscape || chord == _stopBinding || chord == _playBinding)
                     {
-                        if (message is NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN)
+                        if (down)
                         {
                             _requestStop?.Invoke();
                         }

@@ -9,6 +9,8 @@ internal sealed class MacroRecorder : IDisposable
     private readonly List<MacroEvent> _events = new();
     private readonly Stopwatch _clock = new();
     private readonly GlobalHookService _hooks = new();
+    private readonly HotkeyChordState _chord = new();
+    private readonly HashSet<int> _ignoredKeys = [];
     private Func<Point, bool>? _ignorePoint;
     private bool _recording;
     private bool _disposed;
@@ -20,6 +22,7 @@ internal sealed class MacroRecorder : IDisposable
     public int MaxEvents { get; set; } = 200_000;
 
     public bool RecordMouseMoves { get; set; } = true;
+    public HotkeyBinding[] ReservedHotkeys { get; set; } = [];
 
     public bool IsRecording => _recording;
 
@@ -58,6 +61,8 @@ internal sealed class MacroRecorder : IDisposable
         }
 
         _ignorePoint = ignorePoint;
+        _chord.Reset(readCurrent: true);
+        _ignoredKeys.Clear();
         _limitNotified = false;
         _lastMoveAt = -10000;
         _lastMoveX = int.MinValue;
@@ -115,7 +120,7 @@ internal sealed class MacroRecorder : IDisposable
             return;
         }
 
-        if (!isMouse && KeyNames.IsHotkey(input.VirtualKey))
+        if (!isMouse && IgnoreHotkey(input))
         {
             return;
         }
@@ -197,6 +202,40 @@ internal sealed class MacroRecorder : IDisposable
         {
             EventLimitReached?.Invoke();
         }
+    }
+
+    private bool IgnoreHotkey(RawInputEvent input)
+    {
+        var key = input.VirtualKey;
+        var down = input.Kind == RawInputKind.KeyDown;
+        _chord.Update(key, down);
+        if (_ignoredKeys.Contains(key))
+        {
+            if (!down) _ignoredKeys.Remove(key);
+            return true;
+        }
+        if (!down || !ReservedHotkeys.Contains(new HotkeyBinding(key, _chord.Modifiers)))
+        {
+            return false;
+        }
+
+        _ignoredKeys.Add(key);
+        lock (_sync)
+        {
+            // Only trim the unconsumed modifier presses just before the application shortcut.
+            for (var index = _events.Count - 1; index >= 0; index--)
+            {
+                var evt = _events[index];
+                if (evt.Kind != MacroEventKind.KeyDown ||
+                    (HotkeyBinding.Modifier(evt.Data) & _chord.Modifiers) == HotkeyModifiers.None)
+                {
+                    break;
+                }
+                _ignoredKeys.Add(evt.Data);
+                _events.RemoveAt(index);
+            }
+        }
+        return true;
     }
 
     public void Dispose()

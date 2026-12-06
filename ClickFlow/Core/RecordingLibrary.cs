@@ -44,9 +44,7 @@ internal static class RecordingLibrary
         {
             EnsureLoaded();
             var fileName = $"rec-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}{MacroStore.Extension}";
-            var entry = BuildEntry(document, fileName);
-            MacroStore.Save(entry.FilePath, document);
-            entry.FileSize = new FileInfo(entry.FilePath).Length;
+            var entry = SaveEntry(document, fileName);
             Entries.Add(entry);
             SortAndSave();
             return entry;
@@ -54,6 +52,74 @@ internal static class RecordingLibrary
     }
 
     public static MacroDocument LoadDocument(RecordingEntry entry) => MacroStore.Load(entry.FilePath);
+
+    public static RecordingEntry Update(RecordingEntry entry, MacroDocument document)
+    {
+        lock (Sync)
+        {
+            return ReplaceEntry(FindEntry(entry), document);
+        }
+    }
+
+    public static RecordingEntry Rename(RecordingEntry entry, string name) =>
+        ChangeMetadata(entry, document => document.Name = name);
+
+    public static RecordingEntry SetPinned(RecordingEntry entry, bool pinned)
+    {
+        return ChangeMetadata(entry, document => document.Pinned = pinned);
+    }
+
+    private static RecordingEntry ChangeMetadata(RecordingEntry entry, Action<MacroDocument> change)
+    {
+        lock (Sync)
+        {
+            var index = FindEntry(entry);
+            var document = LoadDocument(entry);
+            change(document);
+            return ReplaceEntry(index, document);
+        }
+    }
+
+    private static RecordingEntry ReplaceEntry(int index, MacroDocument document)
+    {
+        var updated = SaveEntry(document, Entries[index].FileName);
+        Entries[index] = updated;
+        SortAndSave();
+        return updated;
+    }
+
+    public static void Export(RecordingEntry entry, string destination)
+    {
+        var path = Path.GetFullPath(destination);
+        var relative = Path.GetRelativePath(LocalMemory.DataDirectory, path);
+        if (!Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+        {
+            throw new IOException(L.T("请选择本地记忆目录以外的位置。", "Choose a location outside the local memory folder."));
+        }
+
+        lock (Sync)
+        {
+            FindEntry(entry);
+            using var source = File.OpenRead(entry.FilePath);
+            LocalMemory.WriteAtomically(path, source.CopyTo);
+        }
+    }
+
+    private static int FindEntry(RecordingEntry entry)
+    {
+        EnsureLoaded();
+        var index = Entries.FindIndex(item => SamePath(item.FileName, entry.FileName));
+        return index >= 0 ? index : throw new FileNotFoundException(
+            L.T("这条录制已不在历史里。", "This recording is no longer in History."));
+    }
+
+    private static RecordingEntry SaveEntry(MacroDocument document, string fileName)
+    {
+        var path = Path.Combine(FolderPath, fileName);
+        MacroStore.Save(path, document);
+        return BuildEntry(document, new FileInfo(path));
+    }
 
     public static void Delete(RecordingEntry entry)
     {
@@ -87,8 +153,7 @@ internal static class RecordingLibrary
                 return existing;
             }
 
-            var entry = BuildEntry(document, fileName);
-            entry.FileSize = new FileInfo(fullPath).Length;
+            var entry = BuildEntry(document, new FileInfo(fullPath));
             Entries.Add(entry);
             SortAndSave();
             return entry;
@@ -178,11 +243,10 @@ internal static class RecordingLibrary
         }
 
         source.Position = 0;
-        var entry = BuildEntry(MacroStore.Read(source, path), fileName);
+        var document = MacroStore.Read(source, path);
         source.Position = 0;
-        entry.FileSize = source.Length;
         LocalMemory.WriteAtomically(destination, source.CopyTo, overwrite: false);
-        Entries.Add(entry);
+        Entries.Add(BuildEntry(document, new FileInfo(destination)));
         return true;
     }
 
@@ -205,9 +269,10 @@ internal static class RecordingLibrary
         changed |= MigrateLegacySession();
         changed |= ScanForNewFiles();
 
+        SortEntries();
         if (changed || !indexRead)
         {
-            SortAndSave();
+            SaveIndex();
         }
         _loaded = true;
     }
@@ -262,19 +327,25 @@ internal static class RecordingLibrary
     private static bool ScanForNewFiles()
     {
         var changed = false;
-        var known = Entries.Select(entry => entry.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var known = Entries.ToDictionary(entry => entry.FileName, StringComparer.OrdinalIgnoreCase);
         foreach (var path in Directory.EnumerateFiles(FolderPath, "*" + MacroStore.Extension))
         {
             var fileName = Path.GetFileName(path);
-            if (!known.Add(fileName))
+            var info = new FileInfo(path);
+            known.TryGetValue(fileName, out var previous);
+            if (previous != null && previous.FileSize == info.Length &&
+                (previous.FileWriteTimeUtcTicks == 0 || previous.FileWriteTimeUtcTicks == info.LastWriteTimeUtc.Ticks))
             {
                 continue;
             }
 
             try
             {
-                var entry = BuildEntry(MacroStore.Load(path), fileName);
-                entry.FileSize = new FileInfo(path).Length;
+                var entry = BuildEntry(MacroStore.Load(path), info);
+                if (previous != null)
+                {
+                    Entries.Remove(previous);
+                }
                 Entries.Add(entry);
                 changed = true;
             }
@@ -287,22 +358,22 @@ internal static class RecordingLibrary
         return changed;
     }
 
-    private static RecordingEntry BuildEntry(MacroDocument document, string fileName)
+    private static RecordingEntry BuildEntry(MacroDocument document, FileInfo file)
     {
-        document.Name = string.IsNullOrWhiteSpace(document.Name)
+        var name = string.IsNullOrWhiteSpace(document.Name)
             ? L.T($"录制 {DateTime.Now:MM-dd HH:mm}", $"Recording {DateTime.Now:MM-dd HH:mm}")
             : document.Name.Trim();
-        if (document.Name.Length > 80)
+        if (name.Length > 80)
         {
-            document.Name = document.Name[..77] + "…";
+            name = name[..77] + "…";
         }
 
         var summary = DisplayActionBuilder.Build(document.Events, sortActions: false).Summary;
         return new RecordingEntry
         {
-            Id = Path.GetFileNameWithoutExtension(fileName),
-            FileName = fileName,
-            Name = document.Name,
+            Id = Path.GetFileNameWithoutExtension(file.Name),
+            FileName = file.Name,
+            Name = name,
             CreatedUtc = document.CreatedUtc,
             DurationMs = document.DurationMs,
             ActionCount = summary.ActionCount,
@@ -310,7 +381,10 @@ internal static class RecordingLibrary
             DragCount = summary.DragCount,
             KeyCount = summary.KeyCount,
             ScrollCount = summary.ScrollCount,
-            EventCount = document.Events.Count
+            EventCount = document.Events.Count,
+            Pinned = document.Pinned,
+            FileSize = file.Length,
+            FileWriteTimeUtcTicks = file.LastWriteTimeUtc.Ticks
         };
     }
 
@@ -325,12 +399,23 @@ internal static class RecordingLibrary
 
     private static void SortAndSave()
     {
+        SortEntries();
+        SaveIndex();
+    }
+
+    private static void SortEntries()
+    {
         Entries.Sort((first, second) =>
         {
+            var pins = second.Pinned.CompareTo(first.Pinned);
+            if (pins != 0)
+            {
+                return pins;
+            }
+
             var times = second.CreatedUtc.CompareTo(first.CreatedUtc);
             return times != 0 ? times : StringComparer.OrdinalIgnoreCase.Compare(first.FileName, second.FileName);
         });
-        SaveIndex();
     }
 
     private static void SaveIndex()

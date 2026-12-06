@@ -5,6 +5,13 @@ namespace ClickFlow.UI;
 
 internal sealed partial class MainForm
 {
+    private const int HistoryPageSize = 24;
+    private IReadOnlyList<RecordingEntry> _historyEntries = [];
+    private int _historyPage;
+    private int _historyPages = 1;
+    private bool _resettingSearch;
+    internal event Action? HistoryLoaded;
+
     private async Task LoadInitialHistoryAsync()
     {
         SetState(RunState.Loading);
@@ -39,11 +46,59 @@ internal sealed partial class MainForm
             MessageDialog.Show(
                 this, L.T("恢复旧版数据", "Recover previous data"), _memoryWarning, L.T("知道了", "OK"));
         }
+        if (!_closing)
+        {
+            HistoryLoaded?.Invoke();
+        }
     }
 
     private void RefreshHistory(IReadOnlyList<RecordingEntry> entries, string? selectFile = null)
     {
-        var previousFile = selectFile ?? _selectedEntry?.FileName;
+        _historyEntries = entries;
+        var query = _historySearch.Text.Trim();
+        if (selectFile != null && entries.Any(entry => entry.FileName == selectFile && !MatchesHistory(entry, query)))
+        {
+            _resettingSearch = true;
+            _historySearch.Clear();
+            _resettingSearch = false;
+        }
+        RenderHistory(selectFile ?? _settings.LastRecordingFile, reveal: true);
+    }
+
+    private static bool MatchesHistory(RecordingEntry entry, string query) =>
+        entry.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+
+    private void FilterHistory()
+    {
+        if (!_resettingSearch)
+        {
+            _historyPage = 0;
+            RenderHistory(_settings.LastRecordingFile);
+            _historyFlow.AutoScrollPosition = Point.Empty;
+        }
+    }
+
+    private void NavigateHistory(int delta)
+    {
+        _historyPage += delta;
+        RenderHistory(_settings.LastRecordingFile);
+        _historyFlow.AutoScrollPosition = Point.Empty;
+    }
+
+    private void RenderHistory(string? selectFile, bool reveal = false)
+    {
+        var query = _historySearch.Text.Trim();
+        var matches = _historyEntries.Where(entry => MatchesHistory(entry, query)).ToList();
+        var index = reveal && selectFile != null
+            ? matches.FindIndex(entry => entry.FileName.Equals(selectFile, StringComparison.OrdinalIgnoreCase))
+            : -1;
+        if (index >= 0)
+        {
+            _historyPage = index / HistoryPageSize;
+        }
+        _historyPages = Math.Max(1, (matches.Count + HistoryPageSize - 1) / HistoryPageSize);
+        _historyPage = Math.Clamp(_historyPage, 0, _historyPages - 1);
+        var entries = matches.Skip(_historyPage * HistoryPageSize).Take(HistoryPageSize).ToArray();
         var previousCards = _historyCards.ToDictionary(card => card.Entry.FileName, StringComparer.OrdinalIgnoreCase);
         var currentFiles = entries.Select(entry => entry.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -60,7 +115,7 @@ internal sealed partial class MainForm
 
             _historyCards.Clear();
             var scale = WindowEffects.GetDpiScale(this);
-            for (var i = 0; i < entries.Count; i++)
+            for (var i = 0; i < entries.Length; i++)
             {
                 var entry = entries[i];
                 if (!previousCards.TryGetValue(entry.FileName, out var card))
@@ -71,6 +126,10 @@ internal sealed partial class MainForm
                     card.DeleteRequested += OnCardDeleteRequested;
                     card.ExpandedChanged += _ => ResizeHistoryCards();
                     _historyFlow.Controls.Add(card);
+                }
+                else
+                {
+                    card.UpdateEntry(entry);
                 }
 
                 _historyCards.Add(card);
@@ -87,18 +146,27 @@ internal sealed partial class MainForm
             _historyFlow.ResumeLayout(true);
         }
 
-        var bytes = FormatBytes(entries.Sum(entry => entry.FileSize));
-        _historyCount.Text = L.T($"{entries.Count} 条", $"{entries.Count} items");
-        _historySize.Text = entries.Count == 0
+        var bytes = FormatBytes(matches.Sum(entry => entry.FileSize));
+        var count = matches.Count == _historyEntries.Count ? matches.Count.ToString() : $"{matches.Count}/{_historyEntries.Count}";
+        _historyCount.Text = L.T($"{count} 条", $"{count} items");
+        _historySize.Text = matches.Count == 0
             ? L.T("本地保存", "Saved locally")
             : L.T($"{bytes} · 本地保存", $"{bytes} · saved locally");
-        _historyEmpty.Visible = entries.Count == 0;
-        _historyFlow.Visible = entries.Count > 0;
+        UpdateHistoryEmptyText();
+        _historyEmpty.Visible = entries.Length == 0;
+        _historyFlow.Visible = entries.Length > 0;
+        _historyPageLabel.Text = L.T($"第 {_historyPage + 1} / {_historyPages} 页", $"Page {_historyPage + 1} / {_historyPages}");
 
         var selected = _historyCards.Find(card => string.Equals(
-            card.Entry.FileName, previousFile, StringComparison.OrdinalIgnoreCase));
-        SelectEntry(selected?.Entry, selected);
+            card.Entry.FileName, selectFile, StringComparison.OrdinalIgnoreCase));
+        SelectEntry(selected?.Entry, remember: selected != null ||
+            !_historyEntries.Any(entry => entry.FileName.Equals(selectFile, StringComparison.OrdinalIgnoreCase)));
     }
+
+    private void UpdateHistoryEmptyText() => _historyEmpty.Text = string.IsNullOrWhiteSpace(_historySearch.Text)
+        ? L.T($"还没有录制记录\n\n按 {RecordKeyLabel} 开始录制，停止后会自动保存在这里",
+            $"No recordings yet\n\nPress {RecordKeyLabel} to record; it will be saved here.")
+        : L.T("没有匹配的录制。", "No matching recordings.");
 
     private void ResizeHistoryCards()
     {
@@ -208,10 +276,10 @@ internal sealed partial class MainForm
         }
     }
 
-    private void SelectEntry(RecordingEntry? entry, RecordingCard? card = null)
+    private void SelectEntry(RecordingEntry? entry, RecordingCard? card = null, bool remember = true)
     {
         _selectedEntry = entry;
-        if (!string.Equals(_settings.LastRecordingFile, entry?.FileName, StringComparison.OrdinalIgnoreCase))
+        if (remember && !string.Equals(_settings.LastRecordingFile, entry?.FileName, StringComparison.OrdinalIgnoreCase))
         {
             _settings.LastRecordingFile = entry?.FileName;
             ScheduleSettingsSave();
@@ -228,7 +296,154 @@ internal sealed partial class MainForm
         }
 
         _playButton.Enabled = _state == RunState.Idle && entry != null;
+        UpdateHistoryControls();
         UpdateFooter();
+    }
+
+    private void UpdateHistoryControls()
+    {
+        var idle = _state == RunState.Idle;
+        _historySearch.Enabled = idle;
+        _historyEdit.Enabled = idle && _selectedEntry != null;
+        _historyMore.Enabled = _historyEdit.Enabled;
+        _historyPrevious.Enabled = idle && _historyPage > 0;
+        _historyNext.Enabled = idle && _historyPage + 1 < _historyPages;
+    }
+
+    private void ShowHistoryMenu()
+    {
+        if (_state != RunState.Idle || _selectedEntry is not { } entry)
+        {
+            return;
+        }
+        var menu = new ContextMenuStrip
+        {
+            BackColor = Theme.SurfaceRaised, ForeColor = Theme.Text, ShowImageMargin = false
+        };
+        menu.Items.Add(L.T("重命名…", "Rename…"), null, (_, _) =>
+        {
+            if (EditorDialogLayout.AskName(this, L.T("重命名录制", "Rename recording"), entry.Name) is { } name)
+            {
+                RunSafe(() => SaveHistoryChangeAsync(() => RecordingLibrary.Rename(entry, name)));
+            }
+        });
+        menu.Items.Add(entry.Pinned ? L.T("取消置顶", "Unpin") : L.T("置顶录制", "Pin recording"), null, (_, _) =>
+            RunSafe(() => SaveHistoryChangeAsync(() => RecordingLibrary.SetPinned(entry, !entry.Pinned))));
+        menu.Items.Add(L.T("导出录制…", "Export recording…"), null, (_, _) => RunSafe(() => ExportRecordingAsync(entry)));
+        menu.Closed += (_, _) => menu.Dispose();
+        menu.Show(_historyMore, new Point(0, _historyMore.Height));
+    }
+
+    private async Task EditRecordingAsync(RecordingEntry entry)
+    {
+        if (_state != RunState.Idle)
+        {
+            return;
+        }
+        MacroDocument draft;
+        SetState(RunState.Loading);
+        try
+        {
+            draft = await Task.Run(() => RecordingLibrary.LoadDocument(entry));
+        }
+        finally
+        {
+            if (!_closing)
+            {
+                SetState(RunState.Idle);
+            }
+        }
+        var originalName = draft.Name;
+        var currentStep = 0;
+        var changed = false;
+        while (!_closing)
+        {
+            using var dialog = new MacroEditorDialog(draft, originalName, currentStep, changed);
+            var result = dialog.ShowDialog(this);
+            if (result == DialogResult.Retry && dialog.TrialDocument is { } trial)
+            {
+                currentStep = dialog.SelectedStep;
+                changed = dialog.HasChanges;
+                await PlayMacroAsync(entry, trial);
+                continue;
+            }
+            if (result == DialogResult.OK)
+            {
+                try
+                {
+                    if (dialog.SaveCopy)
+                    {
+                        var copy = draft.Clone();
+                        copy.CreatedUtc = DateTime.UtcNow;
+                        copy.Pinned = false;
+                        await SaveHistoryChangeAsync(() => RecordingLibrary.Add(copy));
+                    }
+                    else
+                    {
+                        await SaveHistoryChangeAsync(() => RecordingLibrary.Update(entry, draft));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    currentStep = dialog.SelectedStep;
+                    changed = true;
+                    MessageDialog.Show(this, L.T("修改未保存", "Changes were not saved"), ex.Message,
+                        L.T("返回编辑", "Back to editor"), danger: true);
+                    continue;
+                }
+            }
+            return;
+        }
+    }
+
+    private async Task SaveHistoryChangeAsync(Func<RecordingEntry> change)
+    {
+        if (_state != RunState.Idle)
+        {
+            return;
+        }
+        SetState(RunState.Saving);
+        try
+        {
+            var entry = await Task.Run(change);
+            RefreshHistory(RecordingLibrary.All, entry.FileName);
+            ShowToast(L.T($"已保存 · {entry.Name}", $"Saved · {entry.Name}"), 3);
+        }
+        finally
+        {
+            FinishSaving();
+        }
+    }
+
+    private async Task ExportRecordingAsync(RecordingEntry entry)
+    {
+        if (_state != RunState.Idle)
+        {
+            return;
+        }
+        var name = string.Concat(entry.Name.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries)).Trim(' ', '.');
+        using var dialog = new SaveFileDialog
+        {
+            Title = L.T("导出录制", "Export recording"),
+            Filter = L.T("轻录录制 (*.cfmacro)|*.cfmacro", "ClickFlow recording (*.cfmacro)|*.cfmacro"),
+            DefaultExt = MacroStore.Extension,
+            FileName = (name.Length == 0 ? "ClickFlow" : name) + MacroStore.Extension,
+            OverwritePrompt = true
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+        SetState(RunState.Saving);
+        try
+        {
+            await Task.Run(() => RecordingLibrary.Export(entry, dialog.FileName));
+            ShowToast(L.T("录制已导出", "Recording exported"), 3);
+        }
+        finally
+        {
+            FinishSaving();
+        }
     }
 
     private void ImportMacroDialog()

@@ -17,6 +17,8 @@ public sealed class RecordingEntry
     public int ScrollCount { get; set; }
     public int EventCount { get; set; }
     public long FileSize { get; set; }
+    public bool Pinned { get; set; }
+    public long FileWriteTimeUtcTicks { get; set; }
 
     [JsonIgnore]
     public string FilePath => Path.Combine(RecordingLibrary.FolderPath, FileName);

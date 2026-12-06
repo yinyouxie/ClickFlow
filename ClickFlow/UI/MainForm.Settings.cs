@@ -12,8 +12,13 @@ internal sealed partial class MainForm
             return;
         }
 
-        using var dialog = new SettingsDialog(_settings);
+        using var dialog = new SettingsDialog(_settings, ShowHotkeySettings, _unsavedRecording == null);
         var result = dialog.ShowDialog(this);
+        if (result == DialogResult.Yes && dialog.PreparedUpdate is { } update)
+        {
+            ApplyUpdate(update);
+            return;
+        }
         if (result == DialogResult.Retry && dialog.RestoreDirectory is { } directory)
         {
             RunSafe(() => RestoreOldRecordingsAsync(directory));
@@ -75,6 +80,39 @@ internal sealed partial class MainForm
                 L.T("知道了", "OK"),
                 null,
                 danger: false);
+        }
+    }
+
+    private void ApplyUpdate(StagedUpdate update)
+    {
+        try
+        {
+            CollectSettings();
+            if (!PersistSettings())
+            {
+                AppUpdate.Cleanup(update.Install, update.Id);
+                return;
+            }
+            AppUpdate.StartHelper(update);
+            Close();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            AppUpdate.Cleanup(update.Install, update.Id);
+            MessageDialog.Show(this, L.T("无法启动更新", "Could not start the update"), ex.Message,
+                L.T("确定", "OK"), danger: true);
+        }
+    }
+
+    internal void NotifyUpdateStarted(bool rolledBack)
+    {
+        if (rolledBack)
+        {
+            ShowToast(L.T("更新未完成，已恢复上一版本。", "The update did not complete. The previous version was restored."), 10);
+        }
+        else
+        {
+            ShowToast(L.T($"已更新到 v{UpdateChecker.CurrentVersion}", $"Updated to v{UpdateChecker.CurrentVersion}"), 8);
         }
     }
 

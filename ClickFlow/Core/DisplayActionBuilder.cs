@@ -8,7 +8,8 @@ public enum DisplayActionKind
     Click,
     Drag,
     Scroll,
-    Key
+    Key,
+    Wait
 }
 
 public sealed record DisplayAction(
@@ -278,6 +279,10 @@ public static class DisplayActionBuilder
 
                     break;
                 }
+                case MacroEventKind.WaitForWindow when evt.Wait is { } wait:
+                    actions.Add(new DisplayAction(evt.T, 0, DisplayActionKind.Wait, L.T("等待窗口", "Wait for window"),
+                        $"{wait.TitleContains} · {wait.TimeoutMs / 1000}s"));
+                    break;
             }
         }
 

@@ -70,6 +70,21 @@ internal class FlatButton : Control
         AccessibleRole = AccessibleRole.PushButton;
     }
 
+    protected override AccessibleObject CreateAccessibilityInstance() => new ButtonAccessibleObject(this);
+
+    private sealed class ButtonAccessibleObject(FlatButton owner) : ControlAccessibleObject(owner)
+    {
+        public override string? DefaultAction => L.T("按下", "Press");
+
+        public override void DoDefaultAction()
+        {
+            if (owner.Enabled && owner.Visible)
+            {
+                owner.OnClick(EventArgs.Empty);
+            }
+        }
+    }
+
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);

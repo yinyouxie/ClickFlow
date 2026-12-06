@@ -23,7 +23,7 @@ internal sealed class RecordingCard : Control
     private Rectangle _expandRect;
     private Rectangle _deleteRect;
 
-    public RecordingEntry Entry { get; }
+    public RecordingEntry Entry { get; private set; }
 
     public bool IsSelected => _selected;
 
@@ -69,6 +69,26 @@ internal sealed class RecordingCard : Control
         }
 
         _selected = selected;
+        Invalidate();
+    }
+
+    public void UpdateEntry(RecordingEntry entry)
+    {
+        if (ReferenceEquals(Entry, entry))
+        {
+            return;
+        }
+        var expanded = _expanded;
+        if (expanded)
+        {
+            SetExpanded(false);
+        }
+        Entry = entry;
+        AccessibleName = entry.Name;
+        if (expanded)
+        {
+            SetExpanded(true);
+        }
         Invalidate();
     }
 
@@ -224,6 +244,10 @@ internal sealed class RecordingCard : Control
         var meta = L.T(
             $"{Entry.CreatedLocal:MM-dd HH:mm:ss}  ·  {RecordingEntry.FormatDuration(Entry.DurationMs)}  ·  {Entry.ActionCount} 个操作",
             $"{Entry.CreatedLocal:MM-dd HH:mm:ss}  ·  {RecordingEntry.FormatDuration(Entry.DurationMs)}  ·  {Entry.ActionCount} actions");
+        if (Entry.Pinned)
+        {
+            meta = L.T("置顶 · ", "Pinned · ") + meta;
+        }
         TextRenderer.DrawText(
             g,
             meta,

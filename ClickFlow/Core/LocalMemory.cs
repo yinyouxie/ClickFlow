@@ -29,6 +29,9 @@ public sealed class AppSettings
     public int AutoIntervalMs { get; set; } = 100;
     public int AutoCount { get; set; }
     public int AutoJitterPx { get; set; }
+    public bool AutoDoubleClick { get; set; }
+    public List<AutoClickPreset> AutoPresets { get; set; } = [];
+    public Dictionary<HotkeyAction, HotkeyBinding> Hotkeys { get; set; } = [];
 }
 
 internal static class LocalMemory

@@ -11,6 +11,18 @@ internal class AutoPulseView : Control
     private string _status = L.T("准备就绪", "Ready");
     private string _detail = L.T("按 F4 开始连点，F3 随时停止", "F4 starts; F3 stops");
     private string _position = L.T("当前位置", "Current position");
+    private bool _doubleClick;
+
+    public bool IsDoubleClickMode
+    {
+        get => _doubleClick;
+        set
+        {
+            if (_doubleClick == value) return;
+            _doubleClick = value;
+            Invalidate();
+        }
+    }
 
     public long Count
     {
@@ -155,7 +167,8 @@ internal class AutoPulseView : Control
 
         var unitBounds = new Rectangle((int)circle.Left, (int)(centerY + baseRadius * 0.30f),
             Math.Max(1, (int)circle.Width), detailHeight);
-        TextRenderer.DrawText(e.Graphics, L.T("次点击", "clicks"), Theme.Body, unitBounds, Theme.Muted, center);
+        var unit = _doubleClick ? L.T("组双击", "pairs") : L.T("次点击", "clicks");
+        TextRenderer.DrawText(e.Graphics, unit, Theme.Body, unitBounds, Theme.Muted, center);
 
         var textWidth = Width - 2 * pad;
         var statusY = top + diameter + gap;

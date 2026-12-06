@@ -70,8 +70,6 @@ internal static class KeyNames
         vk is VkShift or VkControl or VkAlt or VkLWin or VkRWin
             or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
 
-    public static bool IsHotkey(int vk) => vk is 0x70 or 0x71 or 0x72 or 0x73 or 0x74;
-
     public static string GetName(int vk)
     {
         if (Names.TryGetValue(vk, out var name))

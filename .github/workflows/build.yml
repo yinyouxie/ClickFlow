@@ -20,7 +20,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Check recording and settings recovery
+      - name: Run ClickFlow regression checks
         run: dotnet run --project tests/ClickFlow.Regression -c Release -- samples/demo.cfmacro
 
       - name: Publish self-contained build

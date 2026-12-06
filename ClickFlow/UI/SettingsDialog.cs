@@ -17,13 +17,18 @@ internal sealed class SettingsDialog : Form
     private readonly Label _updateStatus;
     private readonly FlatButton _checkUpdateButton;
     private readonly FlatButton _releaseButton;
+    private readonly FlatButton _installUpdateButton;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly bool _canInstallUpdate;
+    private UpdateCheckResult? _update;
     private readonly Panel _content;
     private ThemePalette _selectedPalette;
     private Image? _backdrop;
 
-    public SettingsDialog(AppSettings settings)
+    public SettingsDialog(AppSettings settings, Action<Form> configureHotkeys, bool canInstallUpdate)
     {
         _settings = settings;
+        _canInstallUpdate = canInstallUpdate && AppUpdate.CanUpdateInPlace;
         _selectedPalette = Theme.CurrentPalette;
 
         SuspendLayout();
@@ -115,7 +120,15 @@ internal sealed class SettingsDialog : Form
             Padding = new Padding(0)
         };
         content.Controls.Add(flow);
-        content.Resize += (_, _) => flow.Width = Math.Max(400, content.ClientSize.Width - 30);
+        content.Resize += (_, _) =>
+        {
+            var width = Math.Max(1, content.ClientSize.Width - content.Padding.Horizontal - LogicalToDeviceUnits(16));
+            flow.Width = width;
+            foreach (Control card in flow.Controls)
+            {
+                card.Width = width;
+            }
+        };
 
         var appearance = BuildAppearance(out _fontScale);
         var general = BuildGeneral(
@@ -128,16 +141,19 @@ internal sealed class SettingsDialog : Form
         var about = BuildAbout(
             out _updateStatus,
             out _checkUpdateButton,
-            out _releaseButton);
+            out _releaseButton,
+            out _installUpdateButton);
 
         flow.Controls.Add(appearance);
         flow.Controls.Add(general);
+        flow.Controls.Add(BuildHotkeys(configureHotkeys));
         flow.Controls.Add(data);
         flow.Controls.Add(about);
 
         _checkUpdateButton.Click += async (_, _) => await CheckUpdatesAsync();
         _releaseButton.Click += (_, _) => UpdateChecker.OpenReleasePage(
-            "https://github.com/yinyouxie/ClickFlow/releases");
+            _update?.ReleaseUrl ?? UpdateChecker.ReleasePage);
+        _installUpdateButton.Click += async (_, _) => await InstallUpdateAsync();
 
         Controls.Add(content);
         Controls.Add(footer);
@@ -174,10 +190,25 @@ internal sealed class SettingsDialog : Form
 
     public bool CheckUpdatesOnStartup => _checkUpdates.Checked;
     public string? RestoreDirectory { get; private set; }
+    public StagedUpdate? PreparedUpdate { get; private set; }
 
     public bool RecordMouseMoves => _recordMovesSetting.Checked;
 
     public bool RestoreCursor => _restoreCursorSetting.Checked;
+
+    private RoundedPanel BuildHotkeys(Action<Form> configure)
+    {
+        var card = SectionCard(L.T("快捷键", "Shortcuts"),
+            L.T("为录制、回放、急停、连点和取坐标设置全局按键。", "Set keys for recording, playback, stopping, auto click and position capture."), 122);
+        var button = new FlatButton
+        {
+            Text = L.T("自定义快捷键…", "Customize shortcuts…"),
+            Style = FlatButtonStyle.Ghost, Size = new Size(205, 36), Location = new Point(18, 70)
+        };
+        button.Click += (_, _) => configure(this);
+        card.Controls.Add(button);
+        return card;
+    }
 
     public bool RestartRequired =>
         Math.Abs(UiScale - Math.Clamp(_settings.UiScale, 0.9, 1.1)) > 0.001 ||
@@ -192,6 +223,11 @@ internal sealed class SettingsDialog : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        var area = Screen.FromControl(this).WorkingArea;
+        Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+        Location = new Point(
+            Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width)),
+            Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height)));
         ActiveControl = null;
         _content.AutoScrollPosition = Point.Empty;
         UpdateBackdrop();
@@ -205,6 +241,8 @@ internal sealed class SettingsDialog : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         BackgroundImage = null;
         _backdrop?.Dispose();
         _backdrop = null;
@@ -456,7 +494,8 @@ internal sealed class SettingsDialog : Form
     private RoundedPanel BuildAbout(
         out Label updateStatus,
         out FlatButton checkButton,
-        out FlatButton releaseButton)
+        out FlatButton releaseButton,
+        out FlatButton installButton)
     {
         var card = SectionCard(
             "关于与更新",
@@ -482,8 +521,10 @@ internal sealed class SettingsDialog : Form
             Font = Theme.BodySmall,
             ForeColor = Theme.MutedDim,
             BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(18, 112)
+            AutoEllipsis = true,
+            Size = new Size(710, 26),
+            Location = new Point(18, 112),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
         };
         card.Controls.Add(updateStatus);
 
@@ -506,16 +547,13 @@ internal sealed class SettingsDialog : Form
         };
         card.Controls.Add(releaseButton);
 
-        var repo = new Label
+        installButton = new FlatButton
         {
-            Text = "github.com/yinyouxie/ClickFlow",
-            Font = Theme.Mono,
-            ForeColor = Theme.MutedDim,
-            BackColor = Color.Transparent,
-            AutoSize = true,
-            Location = new Point(306, 152)
+            Text = L.T("下载并安装", "Download and install"),
+            Style = FlatButtonStyle.Solid, AccentColor = Theme.Green,
+            Size = new Size(195, 36), Location = new Point(302, 142), Enabled = false
         };
-        card.Controls.Add(repo);
+        card.Controls.Add(installButton);
 
         return card;
     }
@@ -589,17 +627,19 @@ internal sealed class SettingsDialog : Form
     {
         _checkUpdateButton.Enabled = false;
         _releaseButton.Enabled = false;
+        _installUpdateButton.Enabled = false;
         _updateStatus.ForeColor = Theme.Muted;
         _updateStatus.Text = L.T("正在检查…", "Checking…");
 
         try
         {
-            var result = await UpdateChecker.CheckAsync();
+            var result = await UpdateChecker.CheckAsync(_lifetime.Token);
             if (IsDisposed || Disposing)
             {
                 return;
             }
 
+            _update = result;
             if (result.Error != null)
             {
                 _updateStatus.ForeColor = Theme.Amber;
@@ -611,6 +651,7 @@ internal sealed class SettingsDialog : Form
                 _updateStatus.Text = L.T(
                     $"发现新版本 v{result.LatestVersion}",
                     $"New version v{result.LatestVersion} available");
+                _installUpdateButton.Enabled = _canInstallUpdate && result.Assets != null;
             }
             else
             {
@@ -624,17 +665,80 @@ internal sealed class SettingsDialog : Form
         }
         catch (OperationCanceledException)
         {
-            _updateStatus.Text = L.T("检查已取消", "Check cancelled");
+            if (!IsDisposed) _updateStatus.Text = L.T("检查已取消", "Check cancelled");
         }
         catch (Exception ex)
         {
-            _updateStatus.ForeColor = Theme.Amber;
-            _updateStatus.Text = L.T("检查失败：", "Check failed: ") + ex.Message;
-            _releaseButton.Enabled = true;
+            if (!IsDisposed)
+            {
+                _updateStatus.ForeColor = Theme.Amber;
+                _updateStatus.Text = L.T("检查失败：", "Check failed: ") + ex.Message;
+            }
         }
         finally
         {
-            _checkUpdateButton.Enabled = true;
+            if (!IsDisposed) _checkUpdateButton.Enabled = _releaseButton.Enabled = true;
+        }
+    }
+
+    private async Task InstallUpdateAsync()
+    {
+        if (!_canInstallUpdate || _update?.Assets is not { } assets)
+        {
+            return;
+        }
+        var title = L.T($"安装 v{assets.Version}", $"Install v{assets.Version}");
+        if (!MessageDialog.Show(this, title,
+            L.T("下载并校验后将重启轻录，沿用本地录制和设置。",
+                "ClickFlow will check the download and restart with your local recordings and settings."),
+            L.T("下载安装", "Install"), L.T("取消", "Cancel")))
+        {
+            return;
+        }
+
+        _checkUpdateButton.Enabled = _releaseButton.Enabled = _installUpdateButton.Enabled = false;
+        _updateStatus.ForeColor = Theme.Muted;
+        _updateStatus.Text = L.T("正在下载更新…", "Downloading update…");
+        var token = _lifetime.Token;
+        var progress = new Progress<int>(percent =>
+        {
+            if (!IsDisposed && !token.IsCancellationRequested)
+            {
+                _updateStatus.Text = percent == 100
+                    ? L.T("正在校验程序…", "Verifying the executable…")
+                    : L.T($"正在下载更新 · {percent}%", $"Downloading update · {percent}%");
+            }
+        });
+        try
+        {
+            var update = await AppUpdate.PrepareAsync(assets, progress, token);
+            if (IsDisposed || token.IsCancellationRequested)
+            {
+                AppUpdate.Cleanup(update.Install, update.Id);
+                return;
+            }
+            PreparedUpdate = update;
+            DialogResult = DialogResult.Yes;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // Closing the settings window cancels a download in progress.
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+            {
+                _updateStatus.ForeColor = Theme.Amber;
+                _updateStatus.Text = L.T("更新失败 · 可以重试", "Update failed · try again");
+                MessageDialog.Show(this, title, ex.Message, L.T("确定", "OK"), danger: true);
+            }
+        }
+        finally
+        {
+            if (!IsDisposed)
+            {
+                _checkUpdateButton.Enabled = _releaseButton.Enabled = _installUpdateButton.Enabled = true;
+            }
         }
     }
 

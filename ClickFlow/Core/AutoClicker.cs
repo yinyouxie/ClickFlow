@@ -70,6 +70,8 @@ internal sealed class AutoClicker
 
             var next = Stopwatch.StartNew();
             var nextTick = 0L;
+            var timing = options.DoubleClick ? DoubleClickTiming(interval) : (PairDelay: 0, GroupInterval: interval);
+            interval = timing.GroupInterval;
 
             while (true)
             {
@@ -100,11 +102,17 @@ internal sealed class AutoClicker
                     InputInjector.MoveTo(position.X, position.Y);
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
-                _downButton = options.Button;
-                InputInjector.MouseButton(options.Button, true);
-                InputInjector.MouseButton(options.Button, false);
-                _downButton = null;
+                Click(options.Button, cancellationToken);
+                if (options.DoubleClick)
+                {
+                    cancellationToken.WaitHandle.WaitOne(timing.PairDelay);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (InputInjector.GetCursorPosition() != position)
+                    {
+                        InputInjector.MoveTo(position.X, position.Y);
+                    }
+                    Click(options.Button, cancellationToken);
+                }
 
                 var count = Interlocked.Increment(ref _count);
                 progress?.Report(count);
@@ -114,7 +122,9 @@ internal sealed class AutoClicker
                     break;
                 }
 
-                nextTick += interval;
+                nextTick = options.DoubleClick
+                    ? next.ElapsedMilliseconds + interval - timing.PairDelay
+                    : nextTick + interval;
                 var remaining = nextTick - next.ElapsedMilliseconds;
                 while (remaining > 0)
                 {
@@ -165,5 +175,21 @@ internal sealed class AutoClicker
     public void ResetCount()
     {
         Interlocked.Exchange(ref _count, 0);
+    }
+
+    public static (int PairDelay, int GroupInterval) DoubleClickTiming(int requestedInterval)
+    {
+        var doubleClickTime = NativeMethods.GetDoubleClickTime();
+        var pairDelay = Math.Min(40, Math.Max(1, doubleClickTime / 3));
+        return (pairDelay, Math.Max(requestedInterval, doubleClickTime + pairDelay + 1));
+    }
+
+    private void Click(MouseButtonKind button, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        _downButton = button;
+        InputInjector.MouseButton(button, true);
+        InputInjector.MouseButton(button, false);
+        _downButton = null;
     }
 }

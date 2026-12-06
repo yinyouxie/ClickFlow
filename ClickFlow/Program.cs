@@ -10,6 +10,16 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.FirstOrDefault() == AppUpdate.ApplyArgument)
+        {
+            AppUpdate.Apply(args);
+            return;
+        }
+
+        var updateLaunch = args is [AppUpdate.ReadyArgument or AppUpdate.RollbackArgument, _, _] &&
+            Guid.TryParseExact(args[1], "N", out var updateId) && int.TryParse(args[2], out var helperPid) && helperPid > 0
+            ? (Id: updateId, Helper: helperPid, RolledBack: args[0] == AppUpdate.RollbackArgument)
+            : ((Guid Id, int Helper, bool RolledBack)?)null;
         var bypassMutex = string.Equals(
             Environment.GetEnvironmentVariable("CLICKFLOW_TEST_NO_MUTEX"),
             "1",
@@ -55,7 +65,20 @@ internal static class Program
         {
             var memoryWarning = LocalMemory.RestoreAdjacentData();
             var initialFile = args.FirstOrDefault(IsMacroPath);
-            Application.Run(new MainForm(initialFile, memoryWarning));
+            using var main = new MainForm(initialFile, memoryWarning);
+            if (updateLaunch is { } update)
+            {
+                main.HistoryLoaded += () =>
+                {
+                    if (!update.RolledBack)
+                    {
+                        AppUpdate.SignalReady(update.Id);
+                    }
+                    main.NotifyUpdateStarted(update.RolledBack);
+                    AppUpdate.CleanupAfterHelper(update.Id, update.Helper);
+                };
+            }
+            Application.Run(main);
         }
         catch (Exception ex)
         {

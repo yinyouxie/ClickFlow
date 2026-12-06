@@ -7,7 +7,7 @@ namespace ClickFlow.Core;
 internal static class MacroStore
 {
     public const string Extension = ".cfmacro";
-    private const long MaxTimestamp = long.MaxValue / TimeSpan.TicksPerMillisecond;
+    internal const long MaxTimestamp = long.MaxValue / TimeSpan.TicksPerMillisecond;
 
     private static readonly JsonSerializerOptions FileOptions = new()
     {
@@ -19,6 +19,7 @@ internal static class MacroStore
 
     public static void Save(string path, MacroDocument document)
     {
+        Validate(document, path);
         LocalMemory.WriteAtomically(path, file => JsonSerializer.Serialize(file, document, FileOptions));
     }
 
@@ -32,11 +33,26 @@ internal static class MacroStore
     {
         var document = JsonSerializer.Deserialize<MacroDocument>(file, FileOptions)
             ?? throw new InvalidDataException(L.T("这不是有效的轻录宏。", "This is not a valid ClickFlow macro."));
-        if (document.Version != MacroDocument.CurrentVersion)
+        return Validate(document, path);
+    }
+
+    private static MacroDocument Validate(MacroDocument document, string path)
+    {
+        if (document.Version is < 1 or > MacroDocument.CurrentVersion)
         {
             throw new InvalidDataException(L.T(
                 $"不支持的宏文件版本：{document.Version}。",
                 $"Unsupported macro file version: {document.Version}."));
+        }
+
+        if (document.TargetWindow is { } binding && (document.Version < 2 || !binding.IsValid))
+        {
+            throw new InvalidDataException(L.T("宏的目标窗口信息无效。", "The macro's target window is invalid."));
+        }
+
+        if (document.RecordedWindow is { IsValid: false })
+        {
+            document.RecordedWindow = null;
         }
 
         document.Events ??= new List<MacroEvent>();
@@ -51,7 +67,7 @@ internal static class MacroStore
         for (var i = 0; i < document.Events.Count; i++)
         {
             var evt = document.Events[i];
-            if (!IsValid(evt))
+            if (!IsValid(evt, document.Version) || (evt.Wait != null && evt.Kind != MacroEventKind.WaitForWindow))
             {
                 throw new InvalidDataException(L.T(
                     $"宏文件中的第 {i + 1} 个事件无效。",
@@ -67,6 +83,11 @@ internal static class MacroStore
             document.Events = document.Events.OrderBy(evt => evt.T).ToList();
         }
 
+        if (document.TargetWindow is { } target)
+        {
+            WindowPlayback.ValidateBinding(target, document.Events);
+        }
+
         if (string.IsNullOrWhiteSpace(document.Name))
         {
             document.Name = Path.GetFileNameWithoutExtension(path);
@@ -75,7 +96,7 @@ internal static class MacroStore
         return document;
     }
 
-    private static bool IsValid(MacroEvent evt)
+    private static bool IsValid(MacroEvent evt, int version)
     {
         if (evt.T < 0 || evt.T > MaxTimestamp)
         {
@@ -88,6 +109,7 @@ internal static class MacroStore
             MacroEventKind.Down or MacroEventKind.Up => Enum.IsDefined(evt.Button),
             MacroEventKind.KeyDown or MacroEventKind.KeyUp =>
                 evt.Data is >= 1 and <= 254 && evt.Scan is >= 0 and <= ushort.MaxValue,
+            MacroEventKind.WaitForWindow => version >= 2 && evt.Wait is { IsValid: true },
             _ => false
         };
     }

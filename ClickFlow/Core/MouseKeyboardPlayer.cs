@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
+using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
@@ -20,10 +21,11 @@ internal sealed class MouseKeyboardPlayer
         MacroDocument document,
         PlaybackOptions options,
         IProgress<PlaybackProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        nint initialWindow = 0)
     {
         return Task.Factory.StartNew(
-            () => PlayCore(document, options, progress, cancellationToken),
+            () => PlayCore(document, options, progress, cancellationToken, initialWindow),
             cancellationToken,
             TaskCreationOptions.LongRunning,
             TaskScheduler.Default);
@@ -33,7 +35,8 @@ internal sealed class MouseKeyboardPlayer
         MacroDocument document,
         PlaybackOptions options,
         IProgress<PlaybackProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        nint initialWindow)
     {
         if (document.Events.Count == 0)
         {
@@ -49,20 +52,65 @@ internal sealed class MouseKeyboardPlayer
 
         try
         {
+            var binding = document.TargetWindow;
             for (var loop = 1; loop <= loops; loop++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                nint targetWindow = 0;
+                if (binding != null && document.Events[0].Kind != MacroEventKind.WaitForWindow)
+                {
+                    targetWindow = loop == 1 && initialWindow != 0 ? initialWindow : WindowPlayback.Resolve(binding);
+                }
                 var clock = Stopwatch.StartNew();
                 var lastReport = -1000L;
+                var waitedMs = 0L;
+                nint awaitedWindow = 0;
+                var useRelative = targetWindow != 0;
 
                 for (var i = 0; i < eventCount; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var evt = document.Events[i];
-                    var target = (long)Math.Round(evt.T / speed);
+                    var target = (long)Math.Round(evt.T / speed) + waitedMs;
                     WaitUntil(clock, target, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
-                    Inject(evt);
+                    try
+                    {
+                        if (evt.Kind == MacroEventKind.WaitForWindow)
+                        {
+                            if (_heldButtons.Count != 0 || _heldKeys.Count != 0)
+                            {
+                                throw new InvalidOperationException(L.T(
+                                    "等待窗口前需要松开鼠标和键盘。", "Release the mouse and keys before waiting for a window."));
+                            }
+                            var started = clock.ElapsedMilliseconds;
+                            awaitedWindow = WindowPlayback.WaitForForeground(evt.Wait!, cancellationToken);
+                            useRelative = binding != null && WindowPlayback.Identifies(awaitedWindow, binding);
+                            if (useRelative)
+                            {
+                                targetWindow = awaitedWindow;
+                            }
+                            waitedMs += clock.ElapsedMilliseconds - started;
+                        }
+                        else
+                        {
+                            if (awaitedWindow != 0 && NativeMethods.GetForegroundWindow() != awaitedWindow)
+                            {
+                                throw new InvalidOperationException(L.T("等待到的窗口已失去焦点。", "The awaited window lost focus."));
+                            }
+                            var point = useRelative
+                                ? WindowPlayback.ValidateEvent(targetWindow, binding!, evt)
+                                : awaitedWindow != 0 ? WindowPlayback.ValidateForegroundPoint(awaitedWindow, evt) : null;
+                            Inject(evt, point);
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OverflowException)
+                    {
+                        var step = new MacroEditing(document).GetSteps().FindIndex(item => item.Last >= i) + 1;
+                        throw new InvalidOperationException(L.T(
+                            $"回放停在第 {step} 步。{ex.Message}",
+                            $"Playback stopped at step {step}. {ex.Message}"), ex);
+                    }
 
                     var now = clock.ElapsedMilliseconds;
                     if (progress != null &&
@@ -123,15 +171,17 @@ internal sealed class MouseKeyboardPlayer
         }
     }
 
-    private void Inject(MacroEvent evt)
+    private void Inject(MacroEvent evt, Point? position)
     {
+        var x = position?.X ?? evt.X;
+        var y = position?.Y ?? evt.Y;
         switch (evt.Kind)
         {
             case MacroEventKind.Move:
-                InputInjector.MoveTo(evt.X, evt.Y);
+                InputInjector.MoveTo(x, y);
                 break;
             case MacroEventKind.Down:
-                MoveToIfNeeded(evt.X, evt.Y);
+                MoveToIfNeeded(x, y);
                 InputInjector.MouseButton((MouseButtonKind)evt.Data, true);
                 _pointerDown = true;
                 lock (_gate)
@@ -141,7 +191,7 @@ internal sealed class MouseKeyboardPlayer
 
                 break;
             case MacroEventKind.Up:
-                MoveToIfNeeded(evt.X, evt.Y);
+                MoveToIfNeeded(x, y);
                 InputInjector.MouseButton((MouseButtonKind)evt.Data, false);
                 if (_heldButtons.Count == 0)
                 {
@@ -156,7 +206,7 @@ internal sealed class MouseKeyboardPlayer
 
                 break;
             case MacroEventKind.Wheel:
-                MoveToIfNeeded(evt.X, evt.Y);
+                MoveToIfNeeded(x, y);
                 InputInjector.Wheel(evt.Data, evt.Horizontal);
                 break;
             case MacroEventKind.KeyDown:
@@ -181,7 +231,7 @@ internal sealed class MouseKeyboardPlayer
     private static void MoveToIfNeeded(int x, int y)
     {
         var current = InputInjector.GetCursorPosition();
-        if (Math.Abs((long)current.X - x) > 1 || Math.Abs((long)current.Y - y) > 1)
+        if (current.X != x || current.Y != y)
         {
             InputInjector.MoveTo(x, y);
         }

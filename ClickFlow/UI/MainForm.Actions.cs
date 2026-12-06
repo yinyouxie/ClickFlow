@@ -16,6 +16,17 @@ internal sealed partial class MainForm
         _importButton.Click += (_, _) => ImportMacroDialog();
         _folderButton.Click += (_, _) => RecordingLibrary.OpenFolder();
         _historyFlow.Resize += (_, _) => ResizeHistoryCards();
+        _historySearch.TextChanged += (_, _) => FilterHistory();
+        _historyEdit.Click += (_, _) =>
+        {
+            if (_selectedEntry is { } entry)
+            {
+                RunSafe(() => EditRecordingAsync(entry));
+            }
+        };
+        _historyMore.Click += (_, _) => ShowHistoryMenu();
+        _historyPrevious.Click += (_, _) => NavigateHistory(-1);
+        _historyNext.Click += (_, _) => NavigateHistory(1);
 
         _speedStepper.ValueChanged += (_, _) =>
         {
@@ -94,6 +105,12 @@ internal sealed partial class MainForm
         _autoInterval.ValueChanged += (_, _) => AutoSettingChanged();
         _autoCount.ValueChanged += (_, _) => AutoSettingChanged();
         _autoJitter.ValueChanged += (_, _) => AutoSettingChanged();
+        _autoClickType.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_suppressUi) _autoClicker.ResetCount();
+            AutoSettingChanged();
+        };
+        _autoPresetsButton.Click += (_, _) => ManageAutoPresets();
         _captureButton.Click += (_, _) => CaptureCursorPosition(switchToAuto: false);
         _autoStartButton.Click += (_, _) => RunSafe(ToggleAutoAsync);
         _autoStopButton.Click += (_, _) => StopEverything();
@@ -129,15 +146,13 @@ internal sealed partial class MainForm
         _stopHintLabel.Text = StopHotkeyAvailable
             ? L.T($"{StopKeyLabel} 急停", $"{StopKeyLabel} stop")
             : L.T("急停", "Stop");
-        _captureHintLabel.Text = _hotkeyCapture || _hotkeyCaptureAlt
+        _captureHintLabel.Text = _activeHotkeys.ContainsKey(HotkeyAction.Capture)
             ? L.T($"{CaptureKeyLabel} 取坐标", $"{CaptureKeyLabel} pick")
             : L.T("取坐标", "Pick");
         _autoFooterHint.Text = L.T(
             $"短暂准备后开始连点 · {StopHintForAuto()}",
             $"Starts after a short delay · {StopHintForAuto()}");
-        _historyEmpty.Text = L.T(
-            $"还没有录制记录\n\n按 {RecordKeyLabel} 开始录制，停止后会自动保存在这里",
-            $"No recordings yet\n\nPress {RecordKeyLabel} to record; it will be saved here.");
+        UpdateHistoryEmptyText();
 
         _toolTip.SetToolTip(_recordCard, L.T($"开始或停止录制 ({RecordKeyLabel})", $"Start or stop recording ({RecordKeyLabel})"));
         _toolTip.SetToolTip(_playButton, L.T($"回放选中的录制 ({PlayKeyLabel})", $"Replay the selected recording ({PlayKeyLabel})"));
@@ -159,6 +174,7 @@ internal sealed partial class MainForm
         _settings.AutoIntervalMs = _autoInterval.Value;
         _settings.AutoCount = _autoCount.Value;
         _settings.AutoJitterPx = _autoJitter.Value;
+        _settings.AutoDoubleClick = _autoClickType.SelectedIndex == 1;
         ScheduleSettingsSave();
         RefreshShell();
     }
@@ -434,7 +450,9 @@ internal sealed partial class MainForm
         await PlayEntryAsync(_selectedEntry);
     }
 
-    private async Task PlayEntryAsync(RecordingEntry entry)
+    private Task PlayEntryAsync(RecordingEntry entry) => PlayMacroAsync(entry, null);
+
+    private async Task PlayMacroAsync(RecordingEntry entry, MacroDocument? trial)
     {
         using var playbackCancellation = new CancellationTokenSource();
         _cts = playbackCancellation;
@@ -447,8 +465,10 @@ internal sealed partial class MainForm
             var virtualSize = SystemInformation.VirtualScreen.Size;
             var (document, displayStatus) = await Task.Run(() =>
             {
-                var macro = RecordingLibrary.LoadDocument(entry);
-                return (macro, CheckPlaybackDisplays(macro, displays, virtualSize));
+                var macro = trial ?? RecordingLibrary.LoadDocument(entry);
+                return (macro, macro.TargetWindow == null
+                    ? CheckPlaybackDisplays(macro, displays, virtualSize)
+                    : PlaybackDisplayStatus.Match);
             }, playbackCancellation.Token);
             if (_closing || !ConfirmPlaybackDisplays(displayStatus))
             {
@@ -458,7 +478,7 @@ internal sealed partial class MainForm
             SetState(RunState.Preparing);
             var proceed = await CountdownOverlay.RunAsync(
                 this,
-                _settings.StartDelaySeconds,
+                trial == null ? _settings.StartDelaySeconds : Math.Max(3, _settings.StartDelaySeconds),
                 L.T("准备回放", "Preparing playback"),
                 Theme.Green,
                 playbackCancellation.Token);
@@ -467,12 +487,25 @@ internal sealed partial class MainForm
                 return;
             }
 
+            nint initialWindow = 0;
+            if (document.TargetWindow is { } target && document.Events[0].Kind != MacroEventKind.WaitForWindow)
+            {
+                try
+                {
+                    initialWindow = WindowPlayback.Resolve(target);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new InvalidOperationException(L.T($"回放停在第 1 步。{ex.Message}",
+                        $"Playback stopped at step 1. {ex.Message}"), ex);
+                }
+            }
             await PrepareForRunAsync(RunState.Playing, wasForeground, playbackCancellation.Token);
             playbackCancellation.Token.ThrowIfCancellationRequested();
 
             _playbackPercent = 0;
             _playbackLoop = 1;
-            _playbackLoops = Math.Clamp(_loopStepper.Value, 1, 999);
+            _playbackLoops = trial == null ? Math.Clamp(_loopStepper.Value, 1, 999) : 1;
             SetState(RunState.Playing);
             RefreshShell();
 
@@ -491,7 +524,7 @@ internal sealed partial class MainForm
                 LoopGapMs = 260
             };
             var progress = new Progress<PlaybackProgress>(OnPlaybackProgress);
-            _operationTask = _player.PlayAsync(document, options, progress, playbackCancellation.Token);
+            _operationTask = _player.PlayAsync(document, options, progress, playbackCancellation.Token, initialWindow);
             ShowToast(L.T(
                 $"回放中 · 按 {PlaybackStopKeys} 或点击上方急停",
                 $"Playing · press {PlaybackStopKeys} or click Stop above"), 2.5);
@@ -544,7 +577,9 @@ internal sealed partial class MainForm
         }
 
         return _inputGuard.Start(
-            areas, () => _player.IsPointerDown, () => _ = cancellation.CancelAsync(), _hotkeyStopF6, out error);
+            areas, () => _player.IsPointerDown, () => _ = cancellation.CancelAsync(),
+            _activeHotkeys.GetValueOrDefault(HotkeyAction.Stop),
+            _activeHotkeys.GetValueOrDefault(HotkeyAction.Play), out error);
     }
 
     private void OnPlaybackProgress(PlaybackProgress progress)
@@ -614,7 +649,9 @@ internal sealed partial class MainForm
                 var count = _autoClicker.Count;
                 ShowToast(
                     count > 0
-                        ? L.T($"连点完成 · {count:N0} 次", $"Auto click complete · {count:N0}")
+                        ? options.DoubleClick
+                            ? L.T($"连点完成 · {count:N0} 组双击", $"Complete · {count:N0} double clicks")
+                            : L.T($"连点完成 · {count:N0} 次", $"Auto click complete · {count:N0}")
                         : L.T("连点已结束", "Auto click finished"),
                     3);
             }
@@ -643,13 +680,7 @@ internal sealed partial class MainForm
 
     private AutoClickOptions BuildAutoOptions()
     {
-        _settings.AutoUseCurrentPosition = _autoPositionSeg.SelectedIndex == 0;
-        _settings.AutoX = _autoX.Value;
-        _settings.AutoY = _autoY.Value;
-        _settings.AutoButton = (MouseButtonKind)Math.Clamp(_autoButtonSeg.SelectedIndex, 0, 2);
-        _settings.AutoIntervalMs = _autoInterval.Value;
-        _settings.AutoCount = _autoCount.Value;
-        _settings.AutoJitterPx = _autoJitter.Value;
+        CollectAutoSettings();
 
         return new AutoClickOptions
         {
@@ -659,7 +690,8 @@ internal sealed partial class MainForm
             Button = _settings.AutoButton,
             IntervalMs = _settings.AutoIntervalMs,
             ClickCount = _settings.AutoCount,
-            JitterPx = _settings.AutoJitterPx
+            JitterPx = _settings.AutoJitterPx,
+            DoubleClick = _settings.AutoDoubleClick
         };
     }
 
@@ -799,6 +831,7 @@ internal sealed partial class MainForm
         return new MacroDocument
         {
             Name = name,
+            RecordedWindow = WindowPlayback.CaptureForeground(),
             CreatedUtc = DateTime.UtcNow,
             AppVersion = UpdateChecker.CurrentVersion,
             ScreenWidth = screen.Width,
@@ -828,7 +861,7 @@ internal sealed partial class MainForm
         var hasPointerEvents = false;
         foreach (var evt in document.Events)
         {
-            if (evt.Kind is MacroEventKind.KeyDown or MacroEventKind.KeyUp)
+            if (!evt.IsPointer)
             {
                 continue;
             }
@@ -922,7 +955,7 @@ internal sealed partial class MainForm
             return;
         }
 
-        using var dialog = new HelpDialog();
+        using var dialog = new HelpDialog(KeyLabel);
         dialog.ShowDialog(this);
     }
 
