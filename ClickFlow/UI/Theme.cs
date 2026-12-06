@@ -25,7 +25,9 @@ internal enum Glyph
     ChevronUp,
     ChevronDown,
     Palette,
-    Settings
+    Settings,
+    Import,
+    Search
 }
 
 internal sealed record ThemePalette(
@@ -316,10 +318,22 @@ internal static class Theme
         ThemePalette oldPalette,
         ThemePalette newPalette)
     {
-        if (root is RoundedPanel card)
+        switch (root)
         {
-            card.FillColor = MapColor(card.FillColor, oldPalette, newPalette);
-            card.BorderColor = MapColor(card.BorderColor, oldPalette, newPalette);
+            case RoundedPanel { SectionAccent: null } card:
+                card.FillColor = MapColor(card.FillColor, oldPalette, newPalette);
+                card.BorderColor = MapForeground(MapColor(card.BorderColor, oldPalette, newPalette));
+                break;
+            case FlatButton button:
+                button.AccentColor = MapForeground(button.AccentColor);
+                break;
+            case SegmentedControl segmented:
+                segmented.AccentColor = MapForeground(segmented.AccentColor);
+                segmented.SelectedTextColor = MapForeground(segmented.SelectedTextColor);
+                break;
+            case ModernCheckBox checkBox:
+                checkBox.AccentColor = MapForeground(checkBox.AccentColor);
+                break;
         }
 
         if (root.BackColor.A != 0 && root.BackColor != Color.Transparent)
@@ -336,6 +350,11 @@ internal static class Theme
         foreach (Control child in root.Controls)
         {
             RecolorControlTree(child, oldPalette, newPalette);
+        }
+
+        if (root is RoundedPanel { SectionAccent: { } accent } section)
+        {
+            section.ApplySectionAccent(MapForeground(accent));
         }
     }
 
@@ -490,6 +509,22 @@ internal static class Theme
                     rect.Left + w * 0.60f, rect.Top + h * 0.05f);
                 break;
             }
+            case Glyph.Import:
+                g.DrawLine(pen, cx, cy - s * 0.35f, cx, cy + s * 0.08f);
+                g.DrawLines(pen, [
+                    new PointF(cx - s * 0.15f, cy - s * 0.07f),
+                    new PointF(cx, cy + s * 0.08f),
+                    new PointF(cx + s * 0.15f, cy - s * 0.07f)]);
+                g.DrawLines(pen, [
+                    new PointF(cx - s * 0.32f, cy + s * 0.10f),
+                    new PointF(cx - s * 0.32f, cy + s * 0.33f),
+                    new PointF(cx + s * 0.32f, cy + s * 0.33f),
+                    new PointF(cx + s * 0.32f, cy + s * 0.10f)]);
+                break;
+            case Glyph.Search:
+                g.DrawEllipse(pen, cx - s * 0.31f, cy - s * 0.31f, s * 0.47f, s * 0.47f);
+                g.DrawLine(pen, cx + s * 0.10f, cy + s * 0.10f, cx + s * 0.33f, cy + s * 0.33f);
+                break;
             case Glyph.Clear:
             {
                 var w = s * 0.50f;

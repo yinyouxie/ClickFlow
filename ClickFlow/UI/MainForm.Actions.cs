@@ -132,7 +132,7 @@ internal sealed partial class MainForm
 
     private void UpdateHotkeyLabels()
     {
-        if (_recordCard == null || _stopHintLabel == null)
+        if (_recordCard == null)
         {
             return;
         }
@@ -143,9 +143,6 @@ internal sealed partial class MainForm
         _autoStartButton.Hotkey = AutoHotkeyAvailable ? AutoKeyLabel : string.Empty;
         _autoStopButton.Hotkey = StopHotkeyAvailable ? StopKeyLabel : string.Empty;
 
-        _stopHintLabel.Text = StopHotkeyAvailable
-            ? L.T($"{StopKeyLabel} 急停", $"{StopKeyLabel} stop")
-            : L.T("急停", "Stop");
         _captureHintLabel.Text = _activeHotkeys.ContainsKey(HotkeyAction.Capture)
             ? L.T($"{CaptureKeyLabel} 取坐标", $"{CaptureKeyLabel} pick")
             : L.T("取坐标", "Pick");

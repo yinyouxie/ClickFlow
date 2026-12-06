@@ -84,32 +84,23 @@ internal class RecordCard : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0, 0, Width, Height);
-
-        var top = _recording
-            ? Theme.Blend(Theme.Surface, Theme.Accent, 0.12)
-            : _hovered
-                ? Theme.SurfaceHover
-                : Theme.SurfaceRaised;
-        var bottom = _recording
-            ? Theme.Blend(Theme.Bg, Theme.Accent, 0.08)
-            : Theme.Surface;
-        using (var gradient = new LinearGradientBrush(rect, top, bottom, 28f))
+        if (Width < 2 || Height < 2)
         {
-            Theme.FillRounded(e.Graphics, rect, 16, gradient);
+            return;
         }
 
-        Theme.DrawRounded(
-            e.Graphics,
-            rect,
-            16,
-            _recording
-                ? Theme.Alpha(Theme.Accent, 120)
-                : _hovered
-                    ? Theme.Alpha(Theme.Accent, 55)
-                    : Theme.Border,
-            _recording ? 1.4f : 1f);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var rect = new RectangleF(0, 0, Width, Height);
+        var radius = LogicalToDeviceUnits(10);
+        if (_recording || _hovered)
+        {
+            Theme.FillRounded(e.Graphics, rect, radius, Theme.Alpha(Theme.Accent, _recording ? 22 : 13));
+        }
+
+        if (Focused && ShowFocusCues)
+        {
+            Theme.DrawRounded(e.Graphics, rect, radius, Theme.Accent, 1.2f);
+        }
 
         if (_recording)
         {
@@ -163,7 +154,7 @@ internal class RecordCard : Control
             chipWidth = 0;
         }
 
-        var titleTop = LogicalToDeviceUnits(9);
+        var titleTop = LogicalToDeviceUnits(6);
         var titleHeight = LogicalToDeviceUnits(23);
         TextRenderer.DrawText(
             e.Graphics,
@@ -185,8 +176,9 @@ internal class RecordCard : Control
         if (chipWidth > 0)
         {
             var chip = new RectangleF(right - chipWidth, titleTop, chipWidth, titleHeight);
-            Theme.FillRounded(e.Graphics, chip, 7, Theme.Alpha(Theme.SurfaceHover, 215));
-            Theme.DrawRounded(e.Graphics, chip, 7, Theme.Alpha(Theme.Accent, 55));
+            var chipRadius = LogicalToDeviceUnits(7);
+            Theme.FillRounded(e.Graphics, chip, chipRadius, Theme.Alpha(Theme.SurfaceHover, 215));
+            Theme.DrawRounded(e.Graphics, chip, chipRadius, Theme.Alpha(Theme.Accent, 55));
             TextRenderer.DrawText(e.Graphics, _hotkeyLabel, Theme.BodySmall, chip.ToRectangle(),
                 _recording ? Theme.AccentSoft : Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
@@ -199,7 +191,7 @@ internal class RecordCard : Control
             Theme.BodySmall,
             new Rectangle(textLeft, Height - LogicalToDeviceUnits(28), Math.Max(0, right - textLeft),
                 LogicalToDeviceUnits(18)),
-            Theme.MutedDim,
+            Theme.Muted,
             line);
     }
 

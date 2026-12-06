@@ -6,7 +6,8 @@ internal enum FlatButtonStyle
 {
     Tint,
     Solid,
-    Ghost
+    Ghost,
+    Outline
 }
 
 internal class FlatButton : Control
@@ -94,6 +95,7 @@ internal class FlatButton : Control
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new RectangleF(0, 0, Width, Height);
+        var radius = Radius * DeviceDpi / 96f;
         var enabled = Enabled;
         var accent = enabled ? AccentColor : Theme.MutedDim;
 
@@ -101,6 +103,7 @@ internal class FlatButton : Control
         {
             FlatButtonStyle.Solid => accent,
             FlatButtonStyle.Tint => Theme.Alpha(accent, _pressed ? 44 : _hovered ? 34 : 22),
+            FlatButtonStyle.Outline => _hovered || _pressed ? Theme.SurfaceHover : Theme.Field,
             _ => _pressed
                 ? Theme.Alpha(Theme.SurfaceHover, 230)
                 : _hovered
@@ -110,19 +113,20 @@ internal class FlatButton : Control
 
         if (fill.A > 0)
         {
-            Theme.FillRounded(e.Graphics, rect, Radius, fill);
+            Theme.FillRounded(e.Graphics, rect, radius, fill);
         }
 
         var border = Style switch
         {
             FlatButtonStyle.Solid => Color.Transparent,
             FlatButtonStyle.Tint => Theme.Alpha(accent, _hovered ? 90 : 52),
+            FlatButtonStyle.Outline => _hovered && enabled ? accent : Theme.Border,
             _ => _hovered ? Theme.Border : Color.Transparent
         };
 
         if (border.A > 0)
         {
-            Theme.DrawRounded(e.Graphics, rect, Radius, border);
+            Theme.DrawRounded(e.Graphics, rect, radius, border);
         }
 
         if (Focused && ShowFocusCues)
@@ -130,7 +134,7 @@ internal class FlatButton : Control
             Theme.DrawRounded(
                 e.Graphics,
                 RectangleF.Inflate(rect, -3, -3),
-                Math.Max(2, Radius - 2),
+                Math.Max(2, radius - 2),
                 Theme.Alpha(accent, 140),
                 1.2f);
         }

@@ -188,10 +188,10 @@ internal sealed class RecordingCard : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new RectangleF(0, 0, Width, Height);
         var fill = _selected
-            ? Theme.Blend(Theme.Surface, Theme.Blue, 0.09)
+            ? Theme.Blend(Theme.SurfaceRaised, Theme.Blue, 0.09)
             : _hovered
-                ? Theme.SurfaceRaised
-                : Theme.Surface;
+                ? Theme.SurfaceHover
+                : Theme.SurfaceRaised;
 
         Theme.FillRounded(e.Graphics, rect, S(14), fill);
         Theme.DrawRounded(
@@ -241,9 +241,11 @@ internal sealed class RecordingCard : Control
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
             TextFormatFlags.NoPadding);
 
-        var meta = L.T(
-            $"{Entry.CreatedLocal:MM-dd HH:mm:ss}  ·  {RecordingEntry.FormatDuration(Entry.DurationMs)}  ·  {Entry.ActionCount} 个操作",
-            $"{Entry.CreatedLocal:MM-dd HH:mm:ss}  ·  {RecordingEntry.FormatDuration(Entry.DurationMs)}  ·  {Entry.ActionCount} actions");
+        var compact = titleWidth < S(220);
+        var created = Entry.CreatedLocal.ToString(compact ? "MM-dd HH:mm" : "MM-dd HH:mm:ss");
+        var duration = RecordingEntry.FormatDuration(Entry.DurationMs);
+        var meta = L.T($"{created} · {duration} · {Entry.ActionCount} 个操作",
+            compact ? $"{created} · {duration} · {Entry.ActionCount} ops" : $"{created} · {duration} · {Entry.ActionCount} actions");
         if (Entry.Pinned)
         {
             meta = L.T("置顶 · ", "Pinned · ") + meta;
@@ -262,8 +264,8 @@ internal sealed class RecordingCard : Control
             g,
             Entry.DetailSummary,
             Theme.BodySmall,
-            new Rectangle(S(70), S(55), titleWidth, S(18)),
-            Theme.MutedDim,
+            new Rectangle(S(70), S(62), Math.Max(0, Width - S(86)), S(18)),
+            Theme.Muted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
             TextFormatFlags.NoPadding);

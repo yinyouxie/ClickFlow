@@ -55,34 +55,42 @@ internal class ModernCheckBox : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var enabled = Enabled;
         var accent = enabled ? AccentColor : Theme.MutedDim;
-        var box = new RectangleF(0, (Height - 16) / 2f, 16, 16);
+        var size = LogicalToDeviceUnits(16);
+        var radius = LogicalToDeviceUnits(5);
+        var inset = LogicalToDeviceUnits(2);
+        var box = new RectangleF(0, (Height - size) / 2f, size, size);
         if (Checked)
         {
-            Theme.FillRounded(e.Graphics, box, 5, accent);
-            Theme.DrawRounded(e.Graphics, box, 5, Theme.Alpha(accent, 220));
+            Theme.FillRounded(e.Graphics, box, radius, accent);
             Theme.DrawGlyph(
                 e.Graphics,
                 Glyph.Check,
-                new RectangleF(box.Left + 2, box.Top + 2, 12, 12),
+                RectangleF.Inflate(box, -inset, -inset),
                 Theme.Contrast(accent),
                 1.7f);
         }
         else
         {
-            Theme.FillRounded(e.Graphics, box, 5, enabled ? Theme.Field : Theme.Blend(Theme.Field, Theme.Bg, 0.5));
+            Theme.FillRounded(e.Graphics, box, radius, enabled ? Theme.Field : Theme.Blend(Theme.Field, Theme.Bg, 0.5));
             Theme.DrawRounded(
                 e.Graphics,
                 box,
-                5,
+                radius,
                 _hovered && enabled ? Theme.Alpha(AccentColor, 120) : Theme.Border);
         }
 
+        if (Focused && ShowFocusCues)
+        {
+            Theme.DrawRounded(e.Graphics, RectangleF.Inflate(box, 0, inset), radius, accent);
+        }
+
         var color = Enabled ? Theme.TextSoft : Theme.MutedDim;
+        var textLeft = LogicalToDeviceUnits(24);
         TextRenderer.DrawText(
             e.Graphics,
             Text,
             Font,
-            new Rectangle(24, 0, Math.Max(0, Width - 24), Height + 1),
+            new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft), Height),
             color,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |

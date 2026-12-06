@@ -40,6 +40,19 @@ internal class RoundedPanel : Panel
         set { _showBorder = value; Invalidate(); }
     }
 
+    public Color? SectionAccent { get; private set; }
+
+    public void ApplySectionAccent(Color accent)
+    {
+        SectionAccent = accent;
+        FillColor = Theme.Blend(Theme.Surface, accent, Theme.IsLight ? 0.065 : 0.105);
+        BorderColor = Theme.Blend(Theme.Border, accent, 0.27);
+        foreach (Control content in Controls)
+        {
+            content.BackColor = FillColor;
+        }
+    }
+
     public RoundedPanel()
     {
         SetStyle(
@@ -61,7 +74,8 @@ internal class RoundedPanel : Panel
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var rect = new RectangleF(0, 0, Width, Height);
-        using var path = Theme.Rounded(rect, Radius);
+        var radius = Radius * DeviceDpi / 96f;
+        using var path = Theme.Rounded(rect, radius);
         using var brush = new SolidBrush(FillColor);
         e.Graphics.FillPath(brush, path);
 
@@ -70,7 +84,7 @@ internal class RoundedPanel : Panel
             Theme.DrawRounded(
                 e.Graphics,
                 new RectangleF(0, 0, Width, Height),
-                Radius,
+                radius,
                 BorderColor,
                 BorderWidth);
         }

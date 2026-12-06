@@ -170,16 +170,16 @@ internal sealed partial class MainForm
 
     private void ResizeHistoryCards()
     {
-        if (_historyFlow.ClientSize.Width <= 0)
+        var flow = _historyFlow;
+        if (flow.Width <= 0)
         {
             return;
         }
 
-        var width = Math.Max(
-            260,
-            _historyFlow.ClientSize.Width - _historyFlow.Padding.Horizontal -
-            SystemInformation.VerticalScrollBarWidth - 10);
-        _historyFlow.SuspendLayout();
+        // Keep a scrollbar gutter so filtering and expanding rows do not change card widths.
+        var scrollWidth = SystemInformation.GetVerticalScrollBarWidthForDpi(flow.DeviceDpi);
+        var width = Math.Max(0, flow.Width - flow.Padding.Horizontal - scrollWidth);
+        flow.SuspendLayout();
         try
         {
             foreach (var card in _historyCards)
@@ -192,7 +192,8 @@ internal sealed partial class MainForm
         }
         finally
         {
-            _historyFlow.ResumeLayout(true);
+            flow.ResumeLayout(false);
+            flow.PerformLayout();
         }
     }
 

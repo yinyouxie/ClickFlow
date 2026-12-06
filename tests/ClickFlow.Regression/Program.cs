@@ -283,9 +283,10 @@ static void CheckUpdatePackage(string root)
         archive.CreateEntryFromFile(exe, "ClickFlow/ClickFlow.exe");
     }
     var candidate = Path.Combine(root, "candidate.exe");
-    RequireThrows<InvalidDataException>(() => AppUpdate.VerifyPackage(zip, hash, candidate, "1.2.4", default));
+    var installedVersion = typeof(AppUpdate).Assembly.GetName().Version!.ToString(3);
+    RequireThrows<InvalidDataException>(() => AppUpdate.VerifyPackage(zip, hash, candidate, installedVersion, default));
     Require(!File.Exists(candidate), "A hash mismatch must stop before extracting any program.");
-    var verified = AppUpdate.VerifyPackage(zip, AppUpdate.HashFile(zip), candidate, "1.2.4", default);
+    var verified = AppUpdate.VerifyPackage(zip, AppUpdate.HashFile(zip), candidate, installedVersion, default);
     Require(verified == AppUpdate.HashFile(exe),
         "The updater must select and verify the expected executable.");
 }

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using ClickFlow.Core;
 using ClickFlow.UI;
+using ClickFlow.UI.Controls;
 
 internal static class DesktopSmoke
 {
@@ -50,8 +51,12 @@ internal static class DesktopSmoke
             var search = Field<TextBox>(form, "_historySearch");
             search.Text = "100";
             Require(history.Controls.Count == 1 &&
-                ((ClickFlow.UI.Controls.RecordingCard)history.Controls[0]).Entry.FileName == entries[^1].FileName,
+                ((RecordingCard)history.Controls[0]).Entry.FileName == entries[^1].FileName,
                 "Search must display just the matching recording.");
+            VerifyMacroLayout(form);
+            search.Text = "no matching recording";
+            Require(Field<Label>(form, "_historyEmpty").Visible && !history.Visible,
+                "A query with no results must show the empty state.");
             search.Clear();
             Call(form, "NavigateHistory", 4);
             Require(history.Controls.Count == 4, "The last page should contain the remaining four recordings.");
@@ -59,7 +64,9 @@ internal static class DesktopSmoke
 
             form.ClientSize = new Size(1290, 825);
             form.PerformLayout();
-            var nav = Field<ClickFlow.UI.Controls.SegmentedControl>(form, "_nav");
+            Application.DoEvents();
+            VerifyMacroLayout(form);
+            var nav = Field<SegmentedControl>(form, "_nav");
             nav.SelectedIndex = 1;
             nav.SelectedIndex = 0;
             var switches = new double[100];
@@ -71,6 +78,39 @@ internal static class DesktopSmoke
                 switches[index] = frame.Elapsed.TotalMilliseconds;
             }
             Array.Sort(switches);
+
+            form.Size = form.MinimumSize;
+            form.PerformLayout();
+            VerifyMacroLayout(form);
+            var record = Field<RecordCard>(form, "_recordCard");
+            var play = Field<FlatButton>(form, "_playButton");
+            var speed = Field<NumberStepper>(form, "_speedStepper");
+            var sections = new[] { record.Parent!.Parent!, play.Parent!.Parent!, speed.Parent!.Parent! }
+                .Cast<RoundedPanel>().ToArray();
+            Require(sections[0].Bottom < sections[1].Top && sections[1].Bottom < sections[2].Top,
+                "Recording, playback controls and playback settings need separate vertical space.");
+            Require(sections.Select(card => card.FillColor).Distinct().Count() == sections.Length,
+                "The sidebar sections need distinct colors.");
+            var darkRecordingFill = sections[0].FillColor;
+            Call(form, "ApplyTheme", Theme.Resolve("white", 0));
+            Require(sections[0].FillColor != darkRecordingFill && sections[0].SectionAccent == Theme.Accent &&
+                    sections[0].Controls[0].BackColor == sections[0].FillColor && nav.SelectedTextColor == Theme.Text,
+                "Section backgrounds and active tab text must update together in a light theme.");
+            nav.SelectedIndex = 1;
+            VerifyAutoLayout(form);
+            Call(form, "ApplyTheme", Theme.Resolve("aurora", 0));
+            VerifyAutoLayout(form);
+            form.Close();
+
+            LocalMemory.SaveSettings(new AppSettings { Language = "en-US", UiScale = 1.1 });
+            using var english = new MainForm { ShowInTaskbar = false, Opacity = 0 };
+            english.Show();
+            english.Size = english.MinimumSize;
+            english.PerformLayout();
+            VerifyMacroLayout(english);
+            Field<SegmentedControl>(english, "_nav").SelectedIndex = 1;
+            VerifyAutoLayout(english);
+            english.Close();
 
             foreach (var (language, scale) in new[] { ("zh-CN", 1.0f), ("en-US", 1.06f) })
             {
@@ -95,13 +135,56 @@ internal static class DesktopSmoke
                 Require(Field<ClickFlow.UI.Controls.FlatButton>(settings, "_installUpdateButton").Width >= 180,
                     "The update entry must fit its label.");
             }
-            Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, Chinese/English dialogs, DPI {form.DeviceDpi}, page switch P95 {switches[94]:F2} ms.");
-            form.Close();
+            Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, compact Chinese/English layout, live theme changes, DPI {form.DeviceDpi}, page switch P95 {switches[94]:F2} ms.");
         }
         finally
         {
             root.Delete(recursive: true);
         }
+    }
+
+    private static void VerifyMacroLayout(MainForm form)
+    {
+        var search = Field<TextBox>(form, "_historySearch");
+        var field = search.Parent!.Parent!;
+        var edit = Field<FlatButton>(form, "_historyEdit");
+        var more = Field<FlatButton>(form, "_historyMore");
+        Require(field.Parent!.ClientRectangle.Contains(field.Bounds) &&
+                edit.Parent!.ClientRectangle.Contains(edit.Bounds) &&
+                more.Parent!.ClientRectangle.Contains(more.Bounds) &&
+                search.Parent.ClientRectangle.Contains(search.Bounds),
+            "The search field and history buttons must fit inside their toolbar row.");
+        var searchLabel = search.Parent.Controls.OfType<Label>().Single();
+        Require(searchLabel.Visible && searchLabel.Right <= search.Left &&
+                search.ClientSize.Width >= form.DeviceDpi,
+            "The search label and field should both be visible at the minimum width.");
+        var history = Field<FlowLayoutPanel>(form, "_historyFlow");
+        Require(!history.HorizontalScroll.Visible &&
+                history.Controls.Cast<Control>().All(card => card.Right <= history.ClientSize.Width),
+            "History must fit horizontally with and without a vertical scroll bar.");
+        VerifySidebar(Field<RecordCard>(form, "_recordCard"));
+    }
+
+    private static void VerifyAutoLayout(MainForm form)
+    {
+        var x = Field<NumberStepper>(form, "_autoX");
+        var y = Field<NumberStepper>(form, "_autoY");
+        var start = Field<FlatButton>(form, "_autoStartButton");
+        Require(x.Width > 0 && x.Bounds.Right < y.Left && y.Parent!.ClientRectangle.Contains(y.Bounds) &&
+                start.Parent!.ClientRectangle.Contains(start.Bounds),
+            "Coordinate fields and the start button must fit after resizing or switching themes.");
+        VerifySidebar(Field<SegmentedControl>(form, "_autoPositionSeg"));
+    }
+
+    private static void VerifySidebar(Control control)
+    {
+        var sidebar = control.Parent!.Parent!.Parent!;
+        var viewport = (Panel)sidebar.Parent!;
+        Require(!viewport.HorizontalScroll.Visible && sidebar.Right <= viewport.ClientSize.Width &&
+                sidebar.Controls.Cast<Control>().All(card => card.Right <= sidebar.ClientSize.Width),
+            $"The sidebar must keep every column visible when its vertical scrollbar appears. " +
+            $"Sidebar {sidebar.Bounds}; viewport {viewport.Size}, client {viewport.ClientSize}, display {viewport.DisplayRectangle}, " +
+            $"bars {viewport.HorizontalScroll.Visible}/{viewport.VerticalScroll.Visible}.");
     }
 
     private static void VerifyButtons(Control parent)
