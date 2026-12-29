@@ -244,7 +244,22 @@ internal static class DesktopSmoke
             category.SelectedIndex = 0;
             Require(sample.AccessibilityObject.State.HasFlag(AccessibleStates.Checked),
                 "The selected swatch must stay marked after switching categories.");
-            Require(Field<FlatButton>(settings, "_installUpdateButton").Width >= 180,
+            var sections = Field<SegmentedControl>(settings, "_sections");
+            sections.SelectedIndex = 1;
+            Application.DoEvents();
+            Require(Field<SegmentedControl>(settings, "_language").Visible && !sample.Visible &&
+                !viewport.HorizontalScroll.Visible, "General controls need their own accessible page.");
+            sections.SelectedIndex = 2;
+            Application.DoEvents();
+            var install = Field<FlatButton>(settings, "_installUpdateButton");
+            viewport.ScrollControlIntoView(install);
+            Require(install.Visible && install.Parent!.ClientRectangle.Contains(install.Bounds) &&
+                !viewport.HorizontalScroll.Visible, "Data and updates must fit at the minimum width.");
+            sections.SelectedIndex = 0;
+            Application.DoEvents();
+            Require(sample.Visible && settings.SelectedPalette.Id == "fjord",
+                "Changing settings pages must retain the pending palette.");
+            Require(install.Width >= 180,
                 "The update entry must still fit its label.");
 
             using var paint = new Bitmap(sample.Width, sample.Height);

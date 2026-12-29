@@ -14,6 +14,7 @@ internal static class EditorDialogLayout
         form.Font = Theme.BodySmall;
         form.BackColor = Theme.Bg;
         form.ForeColor = Theme.Text;
+        form.HandleCreated += (_, _) => WindowEffects.ApplyDarkChrome(form);
     }
 
     public static TableLayoutPanel Grid(int columns, int rows, int padding = 0) => new()
@@ -44,8 +45,9 @@ internal static class EditorDialogLayout
         Margin = new Padding(0, 4, 6, 4),
         Padding = new Padding(6, 0, 6, 0),
         FlatStyle = FlatStyle.Flat,
-        BackColor = primary ? Theme.Green : Theme.SurfaceRaised,
-        ForeColor = primary ? Color.FromArgb(8, 30, 24) : Theme.Text,
+        BackColor = primary ? Theme.Blue : Theme.SurfaceRaised,
+        ForeColor = primary ? Theme.Contrast(Theme.Blue) : Theme.Text,
+        FlatAppearance = { BorderColor = primary ? Theme.Blue : Theme.Border },
         UseVisualStyleBackColor = false
     };
 

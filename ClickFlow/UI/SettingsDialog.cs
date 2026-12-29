@@ -22,6 +22,8 @@ internal sealed class SettingsDialog : Form
     private readonly bool _canInstallUpdate;
     private UpdateCheckResult? _update;
     private readonly Panel _content;
+    private readonly SegmentedControl _sections;
+    private readonly Label _pendingTheme;
     private ThemePalette _selectedPalette;
     private Image? _backdrop;
 
@@ -33,7 +35,7 @@ internal sealed class SettingsDialog : Form
 
         SuspendLayout();
         Text = "设置 · 轻录";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -42,30 +44,33 @@ internal sealed class SettingsDialog : Form
         BackgroundImageLayout = ImageLayout.Stretch;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        ClientSize = new Size(840, 700);
-        Padding = new Padding(24, 16, 24, 18);
+        ClientSize = new Size(786, 642);
+        MinimumSize = new Size(558, 396);
+        Padding = new Padding(18, 14, 18, 8);
+        DoubleBuffered = true;
 
-        var title = new Label
+        var header = new TableLayoutPanel
         {
-            Text = "设置",
-            Font = Theme.Hero,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Top,
-            Height = 40
+            Dock = DockStyle.Top, Height = 62, ColumnCount = 2, RowCount = 1,
+            Padding = new Padding(0, 0, 0, 12), BackColor = Color.Transparent, TabIndex = 0
         };
-        var subtitle = new Label
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.Controls.Add(new Label
         {
-            Text = "外观、通用行为和版本更新都集中在这里。",
-            Font = Theme.Body,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Top,
-            Height = 28
+            Text = "设置", Font = Theme.Hero, ForeColor = Theme.Text, BackColor = Color.Transparent,
+            AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 20, 0)
+        }, 0, 0);
+        _sections = new SegmentedControl
+        {
+            Items = ["外观", L.T("通用与快捷键", "Preferences"), L.T("数据与更新", "Data & updates")],
+            Icons = [Glyph.Palette, Glyph.Sliders, Glyph.Open],
+            ShowAccentBar = true, Dock = DockStyle.Fill, Font = Theme.BodyBold,
+            AccessibleName = L.T("设置分类", "Settings categories"), Margin = new Padding(0)
         };
-        var headerSpacer = new Panel { Dock = DockStyle.Top, Height = 8, BackColor = Color.Transparent };
+        header.Controls.Add(_sections, 1, 0);
 
-        var footer = new Panel { Dock = DockStyle.Bottom, Height = 68, BackColor = Color.Transparent };
+        var footer = new Panel { Dock = DockStyle.Bottom, TabIndex = 2, Height = 64, BackColor = Color.Transparent };
         footer.Paint += (_, e) =>
         {
             using var pen = new Pen(Theme.BorderSoft, 1);
@@ -76,7 +81,7 @@ internal sealed class SettingsDialog : Form
         {
             Text = "保存",
             Style = FlatButtonStyle.Solid,
-            AccentColor = Theme.Green,
+            AccentColor = Theme.Blue,
             Size = new Size(108, 40)
         };
         save.Click += (_, _) => { DialogResult = DialogResult.OK; Close(); };
@@ -89,19 +94,26 @@ internal sealed class SettingsDialog : Form
         };
         cancel.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
 
+        _pendingTheme = new Label
+        {
+            AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Font = Theme.BodySmall,
+            ForeColor = Theme.Muted, BackColor = Color.Transparent, UseMnemonic = false
+        };
+        footer.Controls.Add(_pendingTheme);
         footer.Controls.Add(save);
         footer.Controls.Add(cancel);
         footer.Resize += (_, _) =>
         {
-            var right = footer.ClientSize.Width - 24;
-            save.Left = Math.Max(0, right - save.Width);
-            cancel.Left = Math.Max(0, save.Left - cancel.Width - 10);
-            save.Top = 14;
-            cancel.Top = 14;
+            var gap = LogicalToDeviceUnits(8);
+            save.Left = Math.Max(0, footer.ClientSize.Width - save.Width);
+            cancel.Left = Math.Max(0, save.Left - cancel.Width - gap);
+            save.Top = cancel.Top = Math.Max(0, (footer.ClientSize.Height - save.Height) / 2);
+            _pendingTheme.SetBounds(0, 0, Math.Max(0, cancel.Left - gap), footer.Height);
         };
 
         _content = new Panel
         {
+            TabIndex = 1,
             Dock = DockStyle.Fill,
             AutoScroll = true,
             BackColor = Color.Transparent
@@ -133,11 +145,21 @@ internal sealed class SettingsDialog : Form
             out _releaseButton,
             out _installUpdateButton);
 
-        flow.Controls.Add(appearance);
-        flow.Controls.Add(general);
-        flow.Controls.Add(BuildHotkeys(configureHotkeys));
-        flow.Controls.Add(data);
-        flow.Controls.Add(about);
+        var shortcuts = BuildHotkeys(configureHotkeys);
+        flow.Controls.AddRange([appearance, general, shortcuts, data, about]);
+        _sections.SelectedIndexChanged += (_, _) => ShowSection();
+        ShowSection();
+
+        void ShowSection()
+        {
+            _content.AutoScrollPosition = Point.Empty;
+            flow.SuspendLayout();
+            appearance.Visible = _sections.SelectedIndex == 0;
+            general.Visible = shortcuts.Visible = _sections.SelectedIndex == 1;
+            data.Visible = about.Visible = _sections.SelectedIndex == 2;
+            flow.ResumeLayout(true);
+            DescribeSelection();
+        }
         content.ClientSizeChanged += (_, _) =>
         {
             var width = Math.Max(0, content.ClientSize.Width - LogicalToDeviceUnits(10));
@@ -156,9 +178,7 @@ internal sealed class SettingsDialog : Form
 
         Controls.Add(content);
         Controls.Add(footer);
-        Controls.Add(headerSpacer);
-        Controls.Add(subtitle);
-        Controls.Add(title);
+        Controls.Add(header);
         ResumeLayout(true);
 
         _fontScale.SelectedIndex = ScaleIndex(settings.UiScale);
@@ -172,6 +192,34 @@ internal sealed class SettingsDialog : Form
             StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         _checkUpdates.Checked = settings.CheckUpdatesOnStartup;
         L.Apply(this);
+    }
+
+    private void DescribeSelection()
+    {
+        _pendingTheme.Text = _sections.SelectedIndex switch
+        {
+            0 => L.T("所选主题 · ", "Selected theme · ") + L.S(_selectedPalette.Name),
+            1 => L.T("语言和字号在重启后生效", "Restart to apply language and font size"),
+            _ => L.T("录制和设置保存在本机", "Recordings and settings stay on this PC")
+        };
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData is (Keys.Control | Keys.Tab) or (Keys.Control | Keys.Shift | Keys.Tab))
+        {
+            var length = _sections.Items.Length;
+            _sections.SelectedIndex = (_sections.SelectedIndex + (keyData.HasFlag(Keys.Shift) ? -1 : 1) + length) % length;
+            _sections.Focus();
+            return true;
+        }
+        if (keyData == Keys.Escape)
+        {
+            DialogResult = DialogResult.Cancel;
+            Close();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     public ThemePalette SelectedPalette => _selectedPalette;
@@ -202,7 +250,7 @@ internal sealed class SettingsDialog : Form
         var button = new FlatButton
         {
             Text = L.T("自定义快捷键…", "Customize shortcuts…"),
-            Style = FlatButtonStyle.Ghost, Size = new Size(205, 36), Location = new Point(18, 70)
+            Style = FlatButtonStyle.Outline, Icon = Glyph.Keyboard, Size = new Size(244, 36), Location = new Point(18, 70)
         };
         button.Click += (_, _) => configure(this);
         card.Controls.Add(button);
@@ -250,6 +298,7 @@ internal sealed class SettingsDialog : Form
 
     private void UpdateBackdrop()
     {
+        if (IsDisposed || Disposing || _backdrop?.Size == ClientSize) return;
         var next = Theme.CreateBackdrop(ClientSize);
         var previous = _backdrop;
         _backdrop = next;
@@ -286,8 +335,8 @@ internal sealed class SettingsDialog : Form
             SelectedIndex = _selectedPalette.HasGradient || _selectedPalette.Id == "custom" ? 0 : 1,
             AccessibleName = L.T("主题类别", "Theme category"),
             AccentColor = Theme.Blue,
-            Font = Theme.BodyBold,
-            Size = new Size(210, 32),
+            Font = Theme.Body,
+            Size = new Size(246, 36),
             Location = new Point(18, 68)
         };
 
@@ -418,7 +467,7 @@ internal sealed class SettingsDialog : Form
             var available = Math.Max(1, laidOutWidth - 2 * inset);
             var columns = Math.Clamp((available + gap) / (Scale(140) + gap), 1, 4);
             var width = (available - (columns - 1) * gap) / columns;
-            var height = Scale(46);
+            var height = Scale(52);
             var tiles = _swatches.Where(swatch => swatch.Palette.HasGradient == (themeType.SelectedIndex == 0)).ToArray();
             var rows = (tiles.Length + columns - 1) / columns;
 
@@ -432,10 +481,10 @@ internal sealed class SettingsDialog : Form
                 tiles[index].Margin = new Padding(0, 0, lastColumn ? 0 : gap, lastRow ? 0 : gap);
             }
             swatchFlow.ResumeLayout(true);
-            themeType.SetBounds(inset, Scale(68), Scale(210), Scale(32));
+            themeType.SetBounds(inset, Scale(68), Scale(246), Scale(36));
             custom.Size = new Size(Scale(154), Scale(32));
             custom.Location = new Point(inset, swatchFlow.Bottom + Scale(12));
-            fontRow.ColumnStyles[1].Width = Scale(200);
+            fontRow.ColumnStyles[1].Width = Scale(244);
             fontRow.SetBounds(inset, custom.Bottom + Scale(14), available, Scale(36));
             card.Height = fontRow.Bottom + Scale(18);
         }
@@ -467,9 +516,10 @@ internal sealed class SettingsDialog : Form
         language = new SegmentedControl
         {
             Items = new[] { "简体中文", "English" },
+            AccessibleName = L.T("界面语言", "Language"),
             AccentColor = Theme.Blue,
             Size = new Size(240, 36),
-            Location = new Point(104, 64)
+            Location = new Point(132, 64)
         };
         card.Controls.Add(language);
 
@@ -487,18 +537,19 @@ internal sealed class SettingsDialog : Form
         startupPage = new SegmentedControl
         {
             Items = new[] { "宏录制", "自动连点" },
+            AccessibleName = L.T("启动页面", "Start page"),
             AccentColor = Theme.Blue,
             Size = new Size(240, 36),
-            Location = new Point(104, 112)
+            Location = new Point(132, 112)
         };
         card.Controls.Add(startupPage);
 
         checkUpdates = new ModernCheckBox
         {
             Text = "启动时检查更新",
-            Size = new Size(260, 26),
+            Size = new Size(390, 30),
             Location = new Point(18, 176),
-            AccentColor = Theme.Green,
+            AccentColor = Theme.Blue,
             Checked = _settings.CheckUpdatesOnStartup
         };
         card.Controls.Add(checkUpdates);
@@ -506,9 +557,9 @@ internal sealed class SettingsDialog : Form
         recordMoves = new ModernCheckBox
         {
             Text = "录制鼠标移动轨迹",
-            Size = new Size(260, 26),
+            Size = new Size(390, 30),
             Location = new Point(18, 214),
-            AccentColor = Theme.Green,
+            AccentColor = Theme.Blue,
             Checked = _settings.RecordMouseMoves
         };
         card.Controls.Add(recordMoves);
@@ -516,9 +567,9 @@ internal sealed class SettingsDialog : Form
         restoreCursor = new ModernCheckBox
         {
             Text = "回放后恢复鼠标位置",
-            Size = new Size(260, 26),
+            Size = new Size(390, 30),
             Location = new Point(18, 254),
-            AccentColor = Theme.Green,
+            AccentColor = Theme.Blue,
             Checked = _settings.RestoreCursor
         };
         card.Controls.Add(restoreCursor);
@@ -538,11 +589,13 @@ internal sealed class SettingsDialog : Form
         {
             Text = LocalMemory.DataDirectory,
             Font = Theme.Mono,
+            UseMnemonic = false,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
             AutoSize = false,
             Location = new Point(18, 78),
-            Size = new Size(620, 26),
+            Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
+            Size = new Size(724, 26),
             AutoEllipsis = true
         };
         card.Controls.Add(path);
@@ -550,8 +603,8 @@ internal sealed class SettingsDialog : Form
         var open = new FlatButton
         {
             Text = L.T("打开记忆目录", "Open memory folder"),
-            Style = FlatButtonStyle.Ghost,
-            Size = new Size(176, 36),
+            Style = FlatButtonStyle.Outline, Icon = Glyph.Open,
+            Size = new Size(184, 36),
             Location = new Point(18, 118)
         };
         open.Click += (_, _) => LocalMemory.OpenDirectory();
@@ -560,8 +613,8 @@ internal sealed class SettingsDialog : Form
         var restore = new FlatButton
         {
             Text = L.T("恢复旧版录制", "Recover old recordings"),
-            Style = FlatButtonStyle.Ghost,
-            Size = new Size(188, 36),
+            Style = FlatButtonStyle.Outline, Icon = Glyph.History,
+            Size = new Size(234, 36),
             Location = new Point(206, 118)
         };
         restore.Click += (_, _) =>
@@ -626,7 +679,7 @@ internal sealed class SettingsDialog : Form
             Text = "检查更新",
             Style = FlatButtonStyle.Tint,
             AccentColor = Theme.Blue,
-            Size = new Size(128, 36),
+            Font = Theme.Body, Size = new Size(134, 36),
             Location = new Point(18, 142)
         };
         card.Controls.Add(checkButton);
@@ -635,16 +688,16 @@ internal sealed class SettingsDialog : Form
         {
             Text = "打开发布页",
             Style = FlatButtonStyle.Ghost,
-            Size = new Size(132, 36),
-            Location = new Point(158, 142)
+            Font = Theme.Body, Size = new Size(114, 36),
+            Location = new Point(156, 142)
         };
         card.Controls.Add(releaseButton);
 
         installButton = new FlatButton
         {
             Text = L.T("下载并安装", "Download and install"),
-            Style = FlatButtonStyle.Solid, AccentColor = Theme.Green,
-            Size = new Size(195, 36), Location = new Point(302, 142), Enabled = false
+            Style = FlatButtonStyle.Solid, AccentColor = Theme.Blue, Font = Theme.Body,
+            Size = new Size(184, 36), Location = new Point(274, 142), Enabled = false
         };
         card.Controls.Add(installButton);
 
@@ -658,9 +711,9 @@ internal sealed class SettingsDialog : Form
             Width = 760,
             Height = height,
             Margin = new Padding(0, 0, 0, 14),
-            Radius = 16,
+            Radius = 11,
             FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft
+            BorderColor = Theme.Border
         };
 
         var titleLabel = new Label
@@ -678,7 +731,8 @@ internal sealed class SettingsDialog : Form
             Font = Theme.BodySmall,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
-            AutoSize = true,
+            AutoEllipsis = true, Size = new Size(724, 24),
+            Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
             Location = new Point(18, 40)
         };
         card.Controls.Add(titleLabel);
@@ -689,6 +743,7 @@ internal sealed class SettingsDialog : Form
     private void SelectPalette(ThemePalette palette)
     {
         _selectedPalette = palette;
+        DescribeSelection();
         foreach (var swatch in _swatches)
         {
             swatch.Selected = swatch.Palette.Id == palette.Id;

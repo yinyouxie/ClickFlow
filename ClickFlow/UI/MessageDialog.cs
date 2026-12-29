@@ -20,6 +20,7 @@ internal sealed class MessageDialog : Form
         string? secondary,
         bool danger)
     {
+        Text = AccessibleName = title;
         _message = message;
         _danger = danger;
 
@@ -38,16 +39,17 @@ internal sealed class MessageDialog : Form
         _titleLabel = new Label
         {
             Text = title,
+            UseMnemonic = false,
             Font = Theme.Heading,
             ForeColor = Theme.Text,
             BackColor = Color.Transparent,
             AutoSize = false
         };
-        _titleLabel.MouseDown += (_, _) => WindowEffects.BeginDrag(this);
 
         _messageLabel = new Label
         {
             Text = message,
+            UseMnemonic = false,
             Font = Theme.Body,
             ForeColor = Theme.Muted,
             BackColor = Color.Transparent,
@@ -57,8 +59,8 @@ internal sealed class MessageDialog : Form
         _primaryButton = new FlatButton
         {
             Text = primary,
-            Style = FlatButtonStyle.Tint,
-            AccentColor = danger ? Theme.Accent : Theme.Green,
+            Style = FlatButtonStyle.Solid,
+            AccentColor = danger ? Theme.Accent : Theme.Blue,
             Size = new Size(100, 38),
             Radius = 10
         };
@@ -108,6 +110,13 @@ internal sealed class MessageDialog : Form
         return dialog.ShowDialog(owner) == DialogResult.OK;
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // Never preselect a destructive choice. Enter activates the focused button only.
+        ActiveControl = _danger && _secondaryButton != null ? _secondaryButton : _primaryButton;
+    }
+
     protected override CreateParams CreateParams
     {
         get
@@ -138,7 +147,7 @@ internal sealed class MessageDialog : Form
             Theme.Border,
             1);
 
-        var accent = _danger ? Theme.Accent : Theme.Green;
+        var accent = _danger ? Theme.Accent : Theme.Blue;
         var icon = new RectangleF(26 * scale, 28 * scale, 38 * scale, 38 * scale);
         Theme.FillRounded(e.Graphics, icon, 11 * scale, Theme.Alpha(accent, 22));
         Theme.DrawRounded(e.Graphics, icon, 11 * scale, Theme.Alpha(accent, 55));
@@ -167,10 +176,13 @@ internal sealed class MessageDialog : Form
                 Width = targetWidth;
             }
 
-            _primaryButton.Size = new Size((int)(100 * scale), (int)(38 * scale));
+            Size ButtonSize(FlatButton button) => new(
+                Math.Clamp(TextRenderer.MeasureText(button.Text, button.Font).Width + (int)(24 * scale),
+                    (int)(92 * scale), (int)(214 * scale)), (int)(40 * scale));
+            _primaryButton.Size = ButtonSize(_primaryButton);
             if (_secondaryButton != null)
             {
-                _secondaryButton.Size = new Size((int)(88 * scale), (int)(38 * scale));
+                _secondaryButton.Size = ButtonSize(_secondaryButton);
             }
 
             var textWidth = Width - (int)(94 * scale);
@@ -178,7 +190,7 @@ internal sealed class MessageDialog : Form
                 _message,
                 Theme.Body,
                 new Size(textWidth, 1000),
-                TextFormatFlags.WordBreak);
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             var messageHeight = Math.Max((int)(48 * scale), measured.Height + (int)(6 * scale));
             var buttonTop = Math.Max((int)(178 * scale), (int)(88 * scale) + messageHeight + (int)(24 * scale));
             Height = buttonTop + (int)(58 * scale);
@@ -213,7 +225,9 @@ internal sealed class MessageDialog : Form
         using var path = Theme.Rounded(
             new RectangleF(0, 0, Width, Height),
             18 * WindowEffects.GetDpiScale(this));
+        var previous = Region;
         Region = new Region(path);
+        previous?.Dispose();
     }
 
     private void AttachDrag(Control control)
@@ -232,13 +246,6 @@ internal sealed class MessageDialog : Form
         if (keyData == Keys.Escape)
         {
             DialogResult = DialogResult.Cancel;
-            Close();
-            return true;
-        }
-
-        if (keyData == Keys.Enter)
-        {
-            DialogResult = DialogResult.OK;
             Close();
             return true;
         }
