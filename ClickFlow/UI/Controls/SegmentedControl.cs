@@ -170,7 +170,7 @@ internal class SegmentedControl : Control
             var icon = Icons.ElementAtOrDefault(i);
             var iconSize = LogicalToDeviceUnits(20);
             var gap = LogicalToDeviceUnits(6);
-            var labelWidth = TextRenderer.MeasureText(g, label, Font, Size.Empty, flags).Width;
+            var labelWidth = TextRenderer.MeasureText(g, label, Font, Size.Empty, flags & ~TextFormatFlags.EndEllipsis).Width;
             if (icon != Glyph.None && iconSize + 2 * gap + labelWidth <= rect.Width)
             {
                 var left = rect.Left + (rect.Width - labelWidth - iconSize - gap) / 2;

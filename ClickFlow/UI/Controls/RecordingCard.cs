@@ -1,6 +1,5 @@
 using System.Drawing.Drawing2D;
 using ClickFlow.Core;
-using ClickFlow.UI;
 
 namespace ClickFlow.UI.Controls;
 
@@ -8,9 +7,11 @@ internal sealed class RecordingCard : Control
 {
     private const int MaxPreviewActions = 40;
 
-    private readonly float _scale;
-    private readonly int _headerHeight;
-    private readonly int _rowHeight;
+    private int HeaderHeight => S(72);
+    private int RowHeight => S(44);
+    private enum Part { None, Row, Play, Expand, Delete }
+    private Part _hover;
+    private Part _pressed;
     private List<DisplayAction>? _actions;
     private string? _loadError;
     private bool _loading;
@@ -18,7 +19,6 @@ internal sealed class RecordingCard : Control
     private int _previewActionCount;
     private bool _selected;
     private bool _expanded;
-    private bool _hovered;
     private Rectangle _playRect;
     private Rectangle _expandRect;
     private Rectangle _deleteRect;
@@ -37,12 +37,9 @@ internal sealed class RecordingCard : Control
 
     public event Action<RecordingCard>? ExpandedChanged;
 
-    public RecordingCard(RecordingEntry entry, float scale = 1f)
+    public RecordingCard(RecordingEntry entry)
     {
         Entry = entry;
-        _scale = Math.Max(1f, scale);
-        _headerHeight = S(84);
-        _rowHeight = S(38);
         SetStyle(
             ControlStyles.AllPaintingInWmPaint |
             ControlStyles.OptimizedDoubleBuffer |
@@ -54,10 +51,12 @@ internal sealed class RecordingCard : Control
         BackColor = Color.Transparent;
         Cursor = Cursors.Hand;
         TabStop = true;
-        Height = _headerHeight;
-        Margin = new Padding(0, 0, 0, S(8));
+        Height = HeaderHeight;
+        Margin = new Padding(0, 0, 0, S(4));
         AccessibleRole = AccessibleRole.ListItem;
         AccessibleName = entry.Name;
+        AccessibleDescription = $"{entry.Summary}. {entry.DetailSummary}. " +
+            L.T("上下键选择，左右键折叠或展开，Delete 删除。", "Up and Down select, Left and Right collapse or expand, Delete removes.");
         LayoutRects();
     }
 
@@ -69,6 +68,7 @@ internal sealed class RecordingCard : Control
         }
 
         _selected = selected;
+        if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
         Invalidate();
     }
 
@@ -85,6 +85,8 @@ internal sealed class RecordingCard : Control
         }
         Entry = entry;
         AccessibleName = entry.Name;
+        AccessibleDescription = $"{entry.Summary}. {entry.DetailSummary}. " +
+            L.T("上下键选择，左右键折叠或展开，Delete 删除。", "Up and Down select, Left and Right collapse or expand, Delete removes.");
         if (expanded)
         {
             SetExpanded(true);
@@ -100,6 +102,7 @@ internal sealed class RecordingCard : Control
         }
 
         _expanded = expanded;
+        if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
         var revision = ++_loadRevision;
         _loading = expanded;
         _actions = null;
@@ -122,12 +125,12 @@ internal sealed class RecordingCard : Control
 
     public void UpdateHeight()
     {
-        var height = _headerHeight;
+        var height = HeaderHeight;
         if (_expanded)
         {
             var rows = Math.Max(1, _actions?.Count ?? 0);
 
-            height += S(10) + rows * _rowHeight + S(12);
+            height += S(10) + rows * RowHeight + S(12);
             if (_previewActionCount > MaxPreviewActions)
             {
                 height += S(24);
@@ -137,7 +140,28 @@ internal sealed class RecordingCard : Control
         Height = height;
     }
 
-    private int S(float value) => (int)Math.Round(value * _scale);
+    private int S(int value) => LogicalToDeviceUnits(value);
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        UpdateHeight();
+        LayoutRects();
+    }
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new RowAccessibleObject(this);
+
+    private sealed class RowAccessibleObject(RecordingCard owner) : ControlAccessibleObject(owner)
+    {
+        public override AccessibleStates State => base.State | AccessibleStates.Selectable |
+            (owner.IsSelected ? AccessibleStates.Selected : 0) |
+            (owner.IsExpanded ? AccessibleStates.Expanded : AccessibleStates.Collapsed);
+        public override string DefaultAction => owner.IsExpanded ? L.T("折叠", "Collapse") : L.T("展开", "Expand");
+        public override void DoDefaultAction()
+        {
+            if (owner.Enabled && owner.Visible) owner.Activate(Part.Expand);
+        }
+    }
 
     private async Task LoadActionsAsync(int revision)
     {
@@ -178,138 +202,82 @@ internal sealed class RecordingCard : Control
 
     private bool CanApplyPreview(int revision) => !IsDisposed && _expanded && revision == _loadRevision;
 
-    protected override void OnPaintBackground(PaintEventArgs e)
-    {
-        base.OnPaintBackground(e);
-    }
-
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0, 0, Width, Height);
-        var fill = _selected
-            ? Theme.Blend(Theme.SurfaceRaised, Theme.Blue, 0.09)
-            : _hovered
-                ? Theme.SurfaceHover
-                : Theme.SurfaceRaised;
-
-        Theme.FillRounded(e.Graphics, rect, S(14), fill);
-        Theme.DrawRounded(
-            e.Graphics,
-            rect,
-            S(14),
-            _selected ? Theme.Blue : Theme.BorderSoft,
-            _selected ? 1.7f : 1f);
-
-        DrawHeader(e.Graphics);
-        if (_expanded)
+        if (Width < 2 || Height < 2) return;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var fill = _selected ? Theme.Blend(Theme.Surface, Theme.Blue, Theme.IsLight ? .10 : .15)
+            : _hover != Part.None ? Theme.SurfaceHover : Theme.Surface;
+        if (_selected || _hover != Part.None)
+            Theme.FillRounded(g, ClientRectangle, S(8), fill);
+        else
         {
-            DrawActions(e.Graphics);
+            using var divider = new Pen(Theme.BorderSoft);
+            g.DrawLine(divider, S(10), Height - 1, Width - S(10), Height - 1);
         }
+        if (_selected)
+            Theme.FillRounded(g, new Rectangle(0, S(15), S(4), HeaderHeight - S(30)), S(2), Theme.Blue);
+        if (Focused && ShowFocusCues)
+            Theme.DrawRounded(g, new Rectangle(0, 0, Width, HeaderHeight), S(8), Theme.Text, S(2));
+
+        if (e.ClipRectangle.Top < HeaderHeight) DrawHeader(g);
+        if (_expanded) DrawActions(g);
     }
 
     private void DrawHeader(Graphics g)
     {
-        var iconRect = new RectangleF(S(16), S(22), S(40), S(40));
-        var iconColor = _selected ? Theme.Blue : Theme.Muted;
-        using (var brush = new SolidBrush(Theme.Alpha(iconColor, 22)))
+        var wide = Width >= S(550);
+        var compact = Width < S(420);
+        var left = compact ? S(12) : S(56);
+        var right = _playRect.Left - S(8);
+        var titleRight = wide ? right - S(118) : right;
+        var icon = Entry.Pinned ? Glyph.Pin : Entry.KeyCount > 0 && Entry.ClickCount + Entry.DragCount == 0
+            ? Glyph.Keyboard : Entry.DragCount > Entry.ClickCount ? Glyph.Drag : Glyph.Mouse;
+        if (!compact)
         {
-            g.FillEllipse(brush, iconRect);
+            var ink = Entry.Pinned ? Theme.Amber : _selected ? Theme.Blue : Theme.Muted;
+            Theme.FillRounded(g, new Rectangle(S(12), S(19), S(34), S(34)), S(8),
+                Theme.Alpha(ink, _selected ? 38 : 24));
+            Theme.DrawGlyph(g, icon, new Rectangle(S(19), S(26), S(20), S(20)), ink);
         }
 
-        using (var pen = new Pen(Theme.Alpha(iconColor, 70), 1f))
+        const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+        var title = compact && Entry.Pinned ? L.T("置顶 · ", "Pinned · ") + Entry.Name : Entry.Name;
+        var created = Entry.CreatedLocal.ToString("MM-dd HH:mm");
+        var meta = wide ? $"{created}    {Entry.DetailSummary}" : $"{created}  ·  {Entry.Summary}";
+        TextRenderer.DrawText(g, title, Theme.LabelBold,
+            new Rectangle(left, S(10), Math.Max(0, titleRight - left), S(26)), Theme.Text, flags);
+        TextRenderer.DrawText(g, meta, Theme.BodySmall,
+            new Rectangle(left, S(37), Math.Max(0, titleRight - left), S(23)), Theme.Muted, flags);
+        if (wide)
         {
-            g.DrawEllipse(pen, iconRect);
+            var bounds = new Rectangle(titleRight, S(11), S(104), S(25));
+            TextRenderer.DrawText(g, RecordingEntry.FormatDuration(Entry.DurationMs), Theme.Mono, bounds,
+                Theme.TextSoft, flags | TextFormatFlags.Right);
+            bounds.Y = S(36);
+            TextRenderer.DrawText(g, L.T($"{Entry.ActionCount:N0} 个操作", $"{Entry.ActionCount:N0} actions"),
+                Theme.BodySmall, bounds, Theme.Muted, flags | TextFormatFlags.Right);
         }
+        DrawButton(_playRect, Part.Play, Glyph.Play);
+        DrawButton(_expandRect, Part.Expand, _expanded ? Glyph.ChevronUp : Glyph.ChevronDown);
+        DrawButton(_deleteRect, Part.Delete, Glyph.Clear);
 
-        Theme.DrawGlyph(
-            g,
-            Glyph.Mouse,
-            new RectangleF(iconRect.Left + S(11), iconRect.Top + S(10), S(18), S(20)),
-            iconColor,
-            1.6f);
-
-        var buttonsLeft = Width - S(122);
-        var titleWidth = Math.Max(S(30), buttonsLeft - S(70));
-        TextRenderer.DrawText(
-            g,
-            Entry.Name,
-            Theme.LabelBold,
-            new Rectangle(S(70), S(11), titleWidth, S(24)),
-            Theme.Text,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.NoPadding);
-
-        var compact = titleWidth < S(220);
-        var created = Entry.CreatedLocal.ToString(compact ? "MM-dd HH:mm" : "MM-dd HH:mm:ss");
-        var duration = RecordingEntry.FormatDuration(Entry.DurationMs);
-        var meta = L.T($"{created} · {duration} · {Entry.ActionCount} 个操作",
-            compact ? $"{created} · {duration} · {Entry.ActionCount} ops" : $"{created} · {duration} · {Entry.ActionCount} actions");
-        if (Entry.Pinned)
+        void DrawButton(Rectangle rect, Part part, Glyph glyph)
         {
-            meta = L.T("置顶 · ", "Pinned · ") + meta;
+            var hovered = _hover == part;
+            var active = part == Part.Play && _selected && Enabled;
+            var ink = part == Part.Delete && hovered ? Theme.Accent : active ? Theme.Blue : Theme.Muted;
+            if (hovered || active)
+                Theme.FillRounded(g, rect, S(6), Theme.Alpha(ink, hovered ? 50 : 28));
+            Theme.DrawGlyph(g, glyph, Rectangle.Inflate(rect, -S(6), -S(6)), ink);
         }
-        TextRenderer.DrawText(
-            g,
-            meta,
-            Theme.BodySmall,
-            new Rectangle(S(70), S(35), titleWidth, S(20)),
-            Theme.Muted,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.NoPadding);
-
-        TextRenderer.DrawText(
-            g,
-            Entry.DetailSummary,
-            Theme.BodySmall,
-            new Rectangle(S(70), S(62), Math.Max(0, Width - S(86)), S(18)),
-            Theme.Muted,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
-            TextFormatFlags.NoPadding);
-
-        DrawPlayButton(g);
-        DrawButton(g, _expandRect, _expanded ? Glyph.ChevronUp : Glyph.ChevronDown, Theme.Muted);
-        DrawButton(g, _deleteRect, Glyph.Clear, Theme.MutedDim, dangerOnHover: true);
-    }
-
-    private void DrawPlayButton(Graphics g)
-    {
-        var active = _selected;
-        var accent = active ? Theme.Green : Theme.MutedDim;
-        var fill = active ? Theme.Alpha(Theme.Green, 34) : Theme.Alpha(Theme.SurfaceHover, 120);
-        Theme.FillRounded(g, _playRect, _playRect.Height / 2f, fill);
-        Theme.DrawRounded(g, _playRect, _playRect.Height / 2f, Theme.Alpha(accent, active ? 110 : 45));
-        Theme.DrawGlyph(
-            g,
-            Glyph.Play,
-            new RectangleF(_playRect.Left + S(10), _playRect.Top + S(8), S(14), S(16)),
-            accent,
-            1.6f);
-    }
-
-    private void DrawButton(Graphics g, Rectangle rect, Glyph glyph, Color color, bool dangerOnHover = false)
-    {
-        var hovered = rect.Contains(PointToClient(Cursor.Position));
-        if (hovered)
-        {
-            Theme.FillRounded(g, rect, S(7), Theme.Alpha(Theme.SurfaceHover, 190));
-        }
-
-        var actual = hovered && dangerOnHover ? Theme.Accent : color;
-        Theme.DrawGlyph(
-            g,
-            glyph,
-            new RectangleF(rect.Left + S(6), rect.Top + S(6), S(14), S(14)),
-            actual,
-            1.5f);
     }
 
     private void DrawActions(Graphics g)
     {
-        var y = _headerHeight;
+        var y = HeaderHeight;
         using (var pen = new Pen(Theme.BorderSoft, 1f))
         {
             g.DrawLine(pen, S(16), y + 0.5f, Width - S(16), y + 0.5f);
@@ -356,10 +324,12 @@ internal sealed class RecordingCard : Control
             return;
         }
 
+        var clip = g.VisibleClipBounds;
         foreach (var action in _actions)
         {
-            DrawActionRow(g, action, y);
-            y += _rowHeight;
+            if (y > clip.Bottom) break;
+            if (y + RowHeight >= clip.Top) DrawActionRow(g, action, y);
+            y += RowHeight;
         }
 
         if (_previewActionCount > MaxPreviewActions)
@@ -384,6 +354,7 @@ internal sealed class RecordingCard : Control
             DisplayActionKind.Click => (Theme.Accent, Glyph.Mouse),
             DisplayActionKind.Drag => (Theme.Purple, Glyph.Drag),
             DisplayActionKind.Scroll => (Theme.Amber, Glyph.Scroll),
+            DisplayActionKind.Wait => (Theme.Cyan, Glyph.History),
             _ => (Theme.Blue, Glyph.Keyboard)
         };
 
@@ -414,8 +385,8 @@ internal sealed class RecordingCard : Control
             g,
             action.Detail,
             Theme.BodySmall,
-            new Rectangle(S(52), y + S(19), Math.Max(S(20), Width - S(52) - S(100)), S(17)),
-            Theme.MutedDim,
+            new Rectangle(S(52), y + S(23), Math.Max(S(20), Width - S(52) - S(100)), S(20)),
+            Theme.Muted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
             TextFormatFlags.NoPadding);
@@ -438,63 +409,59 @@ internal sealed class RecordingCard : Control
 
     private void LayoutRects()
     {
-        _deleteRect = new Rectangle(Width - S(38), S(28), S(26), S(26));
-        _expandRect = new Rectangle(Width - S(70), S(28), S(26), S(26));
-        _playRect = new Rectangle(Width - S(116), S(24), S(38), S(38));
+        _deleteRect = new Rectangle(Width - S(38), S(20), S(32), S(32));
+        _expandRect = new Rectangle(Width - S(74), S(20), S(32), S(32));
+        _playRect = new Rectangle(Width - S(110), S(20), S(32), S(32));
     }
+
+    private Part Hit(Point p) => !ClientRectangle.Contains(p) ? Part.None :
+        _playRect.Contains(p) ? Part.Play : _expandRect.Contains(p) ? Part.Expand :
+        _deleteRect.Contains(p) ? Part.Delete : Part.Row;
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        var wasHovered = _hovered;
-        _hovered = ClientRectangle.Contains(e.Location);
-        Cursor = _playRect.Contains(e.Location) ||
-                 _expandRect.Contains(e.Location) ||
-                 _deleteRect.Contains(e.Location)
-            ? Cursors.Hand
-            : Cursors.Hand;
-        if (wasHovered != _hovered)
+        var next = Hit(e.Location);
+        if (next != _hover)
         {
+            _hover = next;
             Invalidate();
         }
-        else if (_playRect.Contains(e.Location) || _expandRect.Contains(e.Location) || _deleteRect.Contains(e.Location))
-        {
-            Invalidate();
-        }
-
         base.OnMouseMove(e);
     }
 
     protected override void OnMouseLeave(EventArgs e)
     {
-        _hovered = false;
+        _hover = Part.None;
         Invalidate();
         base.OnMouseLeave(e);
     }
 
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        _pressed = e.Button == MouseButtons.Left ? Hit(e.Location) : Part.None;
+        base.OnMouseDown(e);
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left)
-        {
-            if (_playRect.Contains(e.Location))
-            {
-                PlayRequested?.Invoke(this);
-            }
-            else if (_expandRect.Contains(e.Location))
-            {
-                SelectedRequested?.Invoke(this);
-                SetExpanded(!_expanded);
-            }
-            else if (_deleteRect.Contains(e.Location))
-            {
-                DeleteRequested?.Invoke(this);
-            }
-            else
-            {
-                SelectedRequested?.Invoke(this);
-            }
-        }
-
+        var pressed = _pressed;
+        _pressed = Part.None;
         base.OnMouseUp(e);
+        if (Enabled && e.Button == MouseButtons.Left && pressed == Hit(e.Location)) Activate(pressed);
+    }
+
+    private void Activate(Part part)
+    {
+        switch (part)
+        {
+            case Part.Play: PlayRequested?.Invoke(this); break;
+            case Part.Delete: DeleteRequested?.Invoke(this); break;
+            case Part.Row:
+            case Part.Expand:
+                SelectedRequested?.Invoke(this);
+                if (part == Part.Expand) ToggleExpanded();
+                break;
+        }
     }
 
     protected override void OnGotFocus(EventArgs e)
@@ -509,15 +476,42 @@ internal sealed class RecordingCard : Control
         base.OnLostFocus(e);
     }
 
+    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Enter or Keys.Space
+        or Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Delete || base.IsInputKey(keyData);
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (e.KeyCode is Keys.Enter or Keys.Space)
+        if (e.Modifiers == Keys.None)
         {
-            SelectedRequested?.Invoke(this);
-            SetExpanded(!_expanded);
-            e.Handled = true;
+            switch (e.KeyCode)
+            {
+                case Keys.Up:
+                case Keys.Down:
+                    if (Parent is { } parent)
+                    {
+                        var index = parent.Controls.GetChildIndex(this) + (e.KeyCode == Keys.Up ? -1 : 1);
+                        if (index >= 0 && index < parent.Controls.Count && parent.Controls[index] is RecordingCard next)
+                            next.Activate(Part.Row);
+                    }
+                    break;
+                case Keys.Left:
+                case Keys.Right:
+                    Activate(Part.Row);
+                    SetExpanded(e.KeyCode == Keys.Right);
+                    break;
+                case Keys.Space:
+                case Keys.Enter:
+                    Activate(Part.Expand);
+                    break;
+                case Keys.Delete:
+                    Activate(Part.Delete);
+                    break;
+                default:
+                    base.OnKeyDown(e);
+                    return;
+            }
+            e.SuppressKeyPress = true;
         }
-
         base.OnKeyDown(e);
     }
 

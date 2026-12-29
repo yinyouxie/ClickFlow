@@ -114,13 +114,12 @@ internal sealed partial class MainForm
             }
 
             _historyCards.Clear();
-            var scale = WindowEffects.GetDpiScale(this);
             for (var i = 0; i < entries.Length; i++)
             {
                 var entry = entries[i];
                 if (!previousCards.TryGetValue(entry.FileName, out var card))
                 {
-                    card = new RecordingCard(entry, scale) { Enabled = _state == RunState.Idle };
+                    card = new RecordingCard(entry) { Enabled = _state == RunState.Idle };
                     card.SelectedRequested += OnCardSelected;
                     card.PlayRequested += OnCardPlayRequested;
                     card.DeleteRequested += OnCardDeleteRequested;
@@ -179,7 +178,7 @@ internal sealed partial class MainForm
 
         // Keep a scrollbar gutter so filtering and expanding rows do not change card widths.
         var scrollWidth = SystemInformation.GetVerticalScrollBarWidthForDpi(flow.DeviceDpi);
-        var width = Math.Max(0, flow.Width - flow.Padding.Horizontal - scrollWidth);
+        var width = Math.Max(0, flow.Width - flow.Padding.Horizontal - scrollWidth - LogicalToDeviceUnits(4));
         flow.SuspendLayout();
         try
         {
@@ -491,6 +490,7 @@ internal sealed partial class MainForm
         {
             var entry = await Task.Run(() => RecordingLibrary.Import(path));
             RefreshHistory(RecordingLibrary.All, entry.FileName);
+            SetMode(AppMode.Macro);
             ShowToast(L.T($"已导入 · {entry.Name}", $"Imported · {entry.Name}"), 3);
         }
         catch (Exception ex)

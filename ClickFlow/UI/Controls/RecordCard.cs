@@ -65,9 +65,9 @@ internal sealed class RecordCard : FlatButton
         const TextFormatFlags line = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
             TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
         var text = new Rectangle(D(58), Height / 2 - D(23), Math.Max(0, Width - D(70)), D(24));
-        var keyWidth = TextRenderer.MeasureText(g, Hotkey, Theme.TinyMono, Size.Empty, line).Width + D(14);
+        var keyWidth = TextRenderer.MeasureText(g, Hotkey, Theme.TinyMono, Size.Empty, line & ~TextFormatFlags.EndEllipsis).Width + D(14);
         if (!string.IsNullOrEmpty(Hotkey) && keyWidth + D(6) +
-            TextRenderer.MeasureText(g, Text, Font, Size.Empty, line).Width <= text.Width)
+            TextRenderer.MeasureText(g, Text, Font, Size.Empty, line & ~TextFormatFlags.EndEllipsis).Width <= text.Width)
         {
             var key = new Rectangle(text.Right - keyWidth, text.Top + D(1), keyWidth, D(22));
             Theme.FillRounded(g, key, D(5), Theme.Surface);
