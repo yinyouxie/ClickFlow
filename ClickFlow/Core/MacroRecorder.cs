@@ -1,18 +1,18 @@
 using System.Diagnostics;
 using System.Drawing;
+using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
 internal sealed class MacroRecorder : IDisposable
 {
     private readonly object _sync = new();
-    private readonly List<MacroEvent> _events = new();
+    private List<MacroEvent> _events = [];
     private readonly Stopwatch _clock = new();
     private readonly GlobalHookService _hooks = new();
     private readonly HotkeyChordState _chord = new();
     private readonly HashSet<int> _ignoredKeys = [];
-    private Func<Point, bool>? _ignorePoint;
-    private bool _recording;
+    private volatile bool _recording;
     private bool _disposed;
     private bool _limitNotified;
     private long _lastMoveAt = -10000;
@@ -24,9 +24,9 @@ internal sealed class MacroRecorder : IDisposable
     public bool RecordMouseMoves { get; set; } = true;
     public HotkeyBinding[] ReservedHotkeys { get; set; } = [];
 
-    public bool IsRecording => _recording;
+    public bool Interrupted => _recording && !_hooks.IsRunning;
 
-    public long ElapsedMs => _recording ? _clock.ElapsedMilliseconds : Math.Max(0, _clock.ElapsedMilliseconds);
+    public long ElapsedMs => _clock.ElapsedMilliseconds;
 
     public int EventCount
     {
@@ -41,12 +41,12 @@ internal sealed class MacroRecorder : IDisposable
 
     public event Action? EventLimitReached;
 
-    public bool Start(Func<Point, bool>? ignorePoint, out string error)
+    public bool Start(out string error)
     {
         error = string.Empty;
         if (_disposed)
         {
-            error = "录制器已经释放。";
+            error = L.T("录制器已经释放。", "The recorder has been disposed.");
             return false;
         }
 
@@ -60,7 +60,6 @@ internal sealed class MacroRecorder : IDisposable
             _events.Clear();
         }
 
-        _ignorePoint = ignorePoint;
         _chord.Reset(readCurrent: true);
         _ignoredKeys.Clear();
         _limitNotified = false;
@@ -84,41 +83,49 @@ internal sealed class MacroRecorder : IDisposable
 
     public List<MacroEvent> Stop()
     {
-        if (!_recording)
-        {
-            return GetEvents();
-        }
-
+        if (!_recording) return [];
         _recording = false;
         _clock.Stop();
         _hooks.Stop();
         _hooks.Input -= OnInput;
-        return GetEvents();
-    }
-
-    public List<MacroEvent> GetEvents()
-    {
         lock (_sync)
         {
-            return new List<MacroEvent>(_events);
+            // Transfer ownership to the pending document. Do not keep a second 200k-event list alive.
+            var completed = _events;
+            _events = [];
+            return completed;
         }
+    }
+
+    internal static void TrimStopGesture(List<MacroEvent> events, Rectangle? stopButton, int stopKey)
+    {
+        // Only an actual UI activation can trim the corresponding final gesture.
+        // A drag through the button area in another application remains untouched.
+        if (events.Count == 0) return;
+        if (stopKey != 0 && events[^1].Kind == MacroEventKind.KeyDown && events[^1].Data == stopKey)
+        {
+            events.RemoveAt(events.Count - 1);
+            return;
+        }
+        if (stopButton is not { } bounds) return;
+        var end = events.Count - 1;
+        while (end >= 0 && events[end].Kind == MacroEventKind.Move) end--;
+        if (end <= 0 || !Hit(events[end], MacroEventKind.Up)) return;
+        var start = end - 1;
+        while (start >= 0 && events[start].Kind == MacroEventKind.Move) start--;
+        if (start >= 0 && Hit(events[start], MacroEventKind.Down))
+            events.RemoveRange(start, events.Count - start);
+
+        bool Hit(MacroEvent evt, MacroEventKind kind) =>
+            evt.Kind == kind && evt.Button == MouseButtonKind.Left && bounds.Contains(evt.X, evt.Y);
     }
 
     private void OnInput(RawInputEvent input)
     {
-        if (!_recording)
-        {
-            return;
-        }
+        if (!_recording || _limitNotified) return;
 
         var isMouse = input.Kind is RawInputKind.MouseMove
             or RawInputKind.MouseDown or RawInputKind.MouseUp or RawInputKind.Wheel;
-
-        if (isMouse && _ignorePoint != null &&
-            _ignorePoint(new Point(input.X, input.Y)))
-        {
-            return;
-        }
 
         if (!isMouse && IgnoreHotkey(input))
         {
@@ -136,8 +143,8 @@ internal sealed class MacroRecorder : IDisposable
 
             if (_lastMoveX != int.MinValue)
             {
-                var dx = Math.Abs(input.X - _lastMoveX);
-                var dy = Math.Abs(input.Y - _lastMoveY);
+                var dx = Math.Abs((long)input.X - _lastMoveX);
+                var dy = Math.Abs((long)input.Y - _lastMoveY);
                 if (dx + dy == 0)
                 {
                     return;
@@ -184,17 +191,12 @@ internal sealed class MacroRecorder : IDisposable
         var notifyLimit = false;
         lock (_sync)
         {
-            if (_events.Count >= MaxEvents)
+            if (!_recording) return;
+            if (_events.Count < MaxEvents) _events.Add(evt);
+            if (_events.Count >= MaxEvents && !_limitNotified)
             {
-                if (!_limitNotified)
-                {
-                    _limitNotified = true;
-                    notifyLimit = true;
-                }
-            }
-            else
-            {
-                _events.Add(evt);
+                _limitNotified = true;
+                notifyLimit = true;
             }
         }
 

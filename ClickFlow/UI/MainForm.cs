@@ -284,9 +284,9 @@ internal sealed partial class MainForm : Form
             return true;
         }
 
-        if (keyData == Keys.Escape && _state != RunState.Idle)
+        if (keyData == Keys.Escape && CanStop)
         {
-            StopEverything();
+            StopEverything(this, new KeyEventArgs(Keys.Escape));
             return true;
         }
 
@@ -394,6 +394,12 @@ internal sealed partial class MainForm : Form
         if (_settingsSaveAt != 0 && Environment.TickCount64 >= _settingsSaveAt)
         {
             PersistSettings();
+        }
+
+        if (_state == RunState.Recording && _recorder.Interrupted)
+        {
+            RunSafe(() => StopRecordingAsync(interrupted: true));
+            return;
         }
 
         if (HasActiveAnimation)

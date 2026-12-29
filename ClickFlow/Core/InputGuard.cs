@@ -1,7 +1,6 @@
-using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
-using System.Threading;
+using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
@@ -17,16 +16,7 @@ internal sealed class InputGuard : IDisposable
 
     private readonly object _areaLock = new();
     private readonly List<Rectangle> _stopAreas = new();
-    private readonly ManualResetEventSlim _ready = new(false);
-    private Thread? _thread;
-    private uint _threadId;
-    private IntPtr _mouseHook;
-    private IntPtr _keyboardHook;
-    private NativeMethods.LowLevelProc? _mouseProc;
-    private NativeMethods.LowLevelProc? _keyboardProc;
-    private volatile bool _enabled;
-    private Exception? _startError;
-    private bool _disposed;
+    private readonly LowLevelHookPump _pump;
     private Func<bool>? _blockMovementWhen;
 
     private Action? _requestStop;
@@ -34,7 +24,18 @@ internal sealed class InputGuard : IDisposable
     private HotkeyBinding _stopBinding;
     private HotkeyBinding _playBinding;
 
-    public bool IsRunning => _thread is { IsAlive: true } && _enabled;
+    public InputGuard()
+    {
+        _pump = new LowLevelHookPump("ClickFlow.PlaybackInputGuard", MouseHookProc, KeyboardHookProc, RequestStop);
+    }
+
+    public bool IsRunning => _pump.IsRunning;
+
+    private void RequestStop()
+    {
+        try { _requestStop?.Invoke(); }
+        catch (ObjectDisposedException) { /* Playback already exited. */ }
+    }
 
     public bool Start(
         IEnumerable<Rectangle> stopAreas,
@@ -45,9 +46,9 @@ internal sealed class InputGuard : IDisposable
         out string error)
     {
         error = string.Empty;
-        if (_disposed)
+        if (_pump.IsBusy)
         {
-            error = "输入锁定器已经释放。";
+            error = L.T("输入保护尚未退出。", "The previous input guard is still active.");
             return false;
         }
 
@@ -56,40 +57,8 @@ internal sealed class InputGuard : IDisposable
         _stopBinding = stopBinding;
         _playBinding = playBinding;
         _chord.Reset(readCurrent: true);
-        if (_thread is { IsAlive: true })
-        {
-            UpdateStopAreas(stopAreas);
-            return true;
-        }
-
         UpdateStopAreas(stopAreas);
-        _ready.Reset();
-        _startError = null;
-        _enabled = false;
-        _thread = new Thread(HookThread)
-        {
-            IsBackground = true,
-            Name = "ClickFlow.PlaybackInputGuard",
-            Priority = ThreadPriority.AboveNormal
-        };
-        _thread.Start();
-
-        if (!_ready.Wait(3000))
-        {
-            error = "启动输入锁定超时。";
-            Stop();
-            return false;
-        }
-
-        if (_startError != null)
-        {
-            error = _startError.Message;
-            Stop();
-            return false;
-        }
-
-        _enabled = true;
-        return true;
+        return _pump.Start(out error);
     }
 
     public void UpdateStopAreas(IEnumerable<Rectangle> areas)
@@ -103,100 +72,14 @@ internal sealed class InputGuard : IDisposable
 
     public void Stop()
     {
-        _enabled = false;
+        _pump.Stop();
         _requestStop = null;
-        var thread = _thread;
-        if (thread == null)
-        {
-            return;
-        }
-
-        if (_threadId != 0)
-        {
-            NativeMethods.PostThreadMessage(_threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
-        }
-
-        try
-        {
-            if (!thread.Join(2000))
-            {
-                thread.Join(1000);
-            }
-        }
-        catch
-        {
-            // Best effort during shutdown.
-        }
-
-        _thread = null;
-        _threadId = 0;
-        _mouseHook = IntPtr.Zero;
-        _keyboardHook = IntPtr.Zero;
-    }
-
-    private void HookThread()
-    {
-        _threadId = NativeMethods.GetCurrentThreadId();
-        _mouseProc = MouseHookProc;
-        _keyboardProc = KeyboardHookProc;
-
-        try
-        {
-            var module = NativeMethods.GetModuleHandle(null);
-            _mouseHook = NativeMethods.SetWindowsHookEx(
-                NativeMethods.WH_MOUSE_LL,
-                _mouseProc,
-                module,
-                0);
-            if (_mouseHook == IntPtr.Zero)
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法安装回放鼠标锁定钩子。");
-            }
-
-            _keyboardHook = NativeMethods.SetWindowsHookEx(
-                NativeMethods.WH_KEYBOARD_LL,
-                _keyboardProc,
-                module,
-                0);
-            if (_keyboardHook == IntPtr.Zero)
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法安装回放键盘锁定钩子。");
-            }
-
-            _ready.Set();
-
-            while (NativeMethods.GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
-            {
-                NativeMethods.TranslateMessage(ref msg);
-                NativeMethods.DispatchMessage(ref msg);
-            }
-        }
-        catch (Exception ex)
-        {
-            _startError = ex;
-            _ready.Set();
-        }
-        finally
-        {
-            if (_mouseHook != IntPtr.Zero)
-            {
-                NativeMethods.UnhookWindowsHookEx(_mouseHook);
-                _mouseHook = IntPtr.Zero;
-            }
-
-            if (_keyboardHook != IntPtr.Zero)
-            {
-                NativeMethods.UnhookWindowsHookEx(_keyboardHook);
-                _keyboardHook = IntPtr.Zero;
-            }
-
-            _ready.Set();
-        }
+        _blockMovementWhen = null;
     }
 
     private IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _enabled)
+        if (nCode >= 0 && IsRunning)
         {
             try
             {
@@ -212,7 +95,7 @@ internal sealed class InputGuard : IDisposable
                         if (message == NativeMethods.WM_LBUTTONDOWN &&
                             IsInStopArea(new Point(info.pt.X, info.pt.Y)))
                         {
-                            _requestStop?.Invoke();
+                            RequestStop();
                         }
 
                         return 1;
@@ -241,22 +124,22 @@ internal sealed class InputGuard : IDisposable
 
                     // Outside drags, movement is allowed so the user can reach
                     // the emergency stop area.
-                    return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                    return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
                 }
             }
             catch
             {
-                // Never leave the system with a dead input hook.
-                return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                _pump.Abort();
+                return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
             }
         }
 
-        return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
     }
 
     private IntPtr KeyboardHookProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _enabled)
+        if (nCode >= 0 && IsRunning)
         {
             try
             {
@@ -272,7 +155,7 @@ internal sealed class InputGuard : IDisposable
                     {
                         if (down)
                         {
-                            _requestStop?.Invoke();
+                            RequestStop();
                         }
 
                         return 1;
@@ -289,11 +172,12 @@ internal sealed class InputGuard : IDisposable
             }
             catch
             {
-                return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+                _pump.Abort();
+                return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
             }
         }
 
-        return NativeMethods.CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        return NativeMethods.CallNextHookEx(0, nCode, wParam, lParam);
     }
 
     private bool IsInStopArea(Point point)
@@ -312,15 +196,5 @@ internal sealed class InputGuard : IDisposable
         return false;
     }
 
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        Stop();
-        _ready.Dispose();
-    }
+    public void Dispose() => _pump.Dispose();
 }

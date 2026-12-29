@@ -284,7 +284,7 @@ internal class FlatButton : Control
         base.OnMouseUp(e);
         if (shouldClick)
         {
-            OnClick(EventArgs.Empty);
+            OnClick(e);
         }
     }
 
@@ -317,7 +317,7 @@ internal class FlatButton : Control
         if (e.KeyCode is Keys.Space or Keys.Enter)
         {
             e.SuppressKeyPress = true;
-            OnClick(EventArgs.Empty);
+            OnClick(e);
         }
 
         base.OnKeyDown(e);

@@ -146,7 +146,7 @@ internal sealed partial class MainForm
             Text = L.T("停止", "Stop"), Style = FlatButtonStyle.Solid, AccentColor = Theme.Accent,
             Size = new Size(86, 34), Icon = Glyph.Stop, Margin = new Padding(0), Visible = false
         };
-        _headerStop.Click += (_, _) => StopEverything();
+        _headerStop.Click += StopEverything;
         _statusPill = new StatusPill
         {
             Size = new Size(154, 32),

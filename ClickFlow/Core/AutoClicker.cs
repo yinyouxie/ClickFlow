@@ -84,6 +84,9 @@ internal sealed class AutoClicker(IInputSink? input = null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                if (tracker is { IsRunning: false })
+                    throw new InvalidOperationException(L.T("鼠标监听中断，已停止连点。", "Mouse tracking ended. Auto click stopped."));
+
                 Point position;
                 if (options.UseCurrentPosition && tracker == null)
                 {

@@ -7,9 +7,13 @@ internal sealed partial class MainForm
 {
     private void WireEvents()
     {
-        _recordCard.Click += (_, _) => RunSafe(ToggleRecordingAsync);
+        _recordCard.Click += (sender, gesture) =>
+        {
+            if (_state == RunState.Recording) StopEverything(sender, gesture);
+            else RunSafe(ToggleRecordingAsync);
+        };
         _playButton.Click += (_, _) => RunSafe(TogglePlaybackAsync);
-        _stopButton.Click += (_, _) => StopEverything();
+        _stopButton.Click += StopEverything;
         _nav.SelectedIndexChanged += (_, _) => OnNavigationChanged();
         _helpButton.Click += (_, _) => ShowHelp();
         _settingsButton.Click += (_, _) => ShowSettings();
@@ -111,7 +115,7 @@ internal sealed partial class MainForm
         _autoPresetsButton.Click += (_, _) => ManageAutoPresets();
         _captureButton.Click += (_, _) => RunSafe(PickPositionAsync);
         _autoStartButton.Click += (_, _) => RunSafe(ToggleAutoAsync);
-        _autoStopButton.Click += (_, _) => StopEverything();
+        _autoStopButton.Click += StopEverything;
 
         DragEnter += OnFileDragEnter;
         DragDrop += OnFileDragDrop;
@@ -278,7 +282,7 @@ internal sealed partial class MainForm
             _recording = BuildDocument();
 
             _recorder.RecordMouseMoves = _recordMovesCheck.Checked;
-            if (!_recorder.Start(null, out var error))
+            if (!_recorder.Start(out var error))
             {
                 RestoreAfterRun();
                 MessageDialog.Show(
@@ -317,7 +321,8 @@ internal sealed partial class MainForm
         }
     }
 
-    private async Task StopRecordingAsync(bool limitReached = false)
+    private async Task StopRecordingAsync(bool limitReached = false, bool interrupted = false,
+        Rectangle? stopButton = null, int stopKey = 0)
     {
         if (_state != RunState.Recording)
         {
@@ -325,21 +330,24 @@ internal sealed partial class MainForm
         }
 
         var events = _recorder.Stop();
+        MacroRecorder.TrimStopGesture(events, stopButton, stopKey);
         var recording = _recording ?? BuildDocument();
         _recording = null;
         if (events.Count == 0)
         {
-            ShowToast(L.T("没有录到操作，请再试一次", "No input captured; try again"), 3.5);
+            ShowToast(interrupted
+                ? L.T("输入监听中断，未录到操作。", "Input monitoring ended before any action was recorded.")
+                : L.T("没有录到操作，请再试一次", "No input captured. Try again."), 3.5);
             FinishSaving();
             return;
         }
 
         recording.Events = events;
         _unsavedRecording = recording;
-        await ArchivePendingRecordingAsync(limitReached);
+        await ArchivePendingRecordingAsync(limitReached, interrupted);
     }
 
-    private async Task ArchivePendingRecordingAsync(bool limitReached = false)
+    private async Task ArchivePendingRecordingAsync(bool limitReached = false, bool interrupted = false)
     {
         if (_unsavedRecording is not { } recording)
         {
@@ -353,7 +361,9 @@ internal sealed partial class MainForm
             _unsavedRecording = null;
             RefreshHistory(RecordingLibrary.All, entry.FileName);
             var duration = Theme.FormatDuration(entry.DurationMs);
-            ShowToast(limitReached
+            ShowToast(interrupted
+                ? L.T("输入监听中断，已保存此前录到的操作。", "Monitoring was interrupted. Earlier actions were saved.")
+                : limitReached
                 ? L.T("已达到 20 万事件上限，录制已保存", "200k event limit reached. Recording saved.")
                 : L.T($"录制已保存 · {entry.ActionCount} 个操作 · {duration}",
                       $"Saved · {entry.ActionCount} actions · {duration}"), 5);
@@ -702,12 +712,15 @@ internal sealed partial class MainForm
         };
     }
 
-    private void StopEverything()
+    private void StopEverything(object? sender = null, EventArgs? gesture = null)
     {
         switch (_state)
         {
             case RunState.Recording:
-                RunSafe(() => StopRecordingAsync());
+                Rectangle? stopButton = sender is Control button && gesture is MouseEventArgs
+                    ? button.RectangleToScreen(button.ClientRectangle) : null;
+                var stopKey = gesture is KeyEventArgs key ? (int)key.KeyCode : 0;
+                RunSafe(() => StopRecordingAsync(stopButton: stopButton, stopKey: stopKey));
                 return;
             case RunState.Idle:
                 ShowToast(L.T("当前没有进行中的操作", "Nothing is running"), 1.6);

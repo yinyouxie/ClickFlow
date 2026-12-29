@@ -8,11 +8,31 @@ internal static class InputSafety
 {
     public static void Check()
     {
+        CheckStopGesture();
         CancelWithHeldInputs();
         CancelBeforeButtonDown();
         CheckFailedInjection();
         CheckClicking();
         Console.WriteLine("Input safety: cancellation, cleanup, failed injection, cursor errors and click limits passed (simulated input).");
+    }
+
+    private static void CheckStopGesture()
+    {
+        List<MacroEvent> events =
+        [
+            new() { Kind = MacroEventKind.KeyDown, Data = 'A' },
+            new() { Kind = MacroEventKind.Down, X = 20, Y = 12 },
+            new() { Kind = MacroEventKind.Move, X = 22, Y = 14 },
+            new() { Kind = MacroEventKind.Up, X = 22, Y = 14 }
+        ];
+        MacroRecorder.TrimStopGesture(events, null, 0);
+        MacroRecorder.TrimStopGesture(events, new Rectangle(21, 10, 10, 10), 0);
+        Require(events.Count == 4, "Do not trim ordinary gestures or drags ending on top of Stop.");
+        MacroRecorder.TrimStopGesture(events, new Rectangle(10, 10, 30, 30), 0);
+        Require(events is [{ Data: 'A' }], "The UI stop gesture must not replay as a click.");
+        events.Add(new() { Kind = MacroEventKind.KeyDown, Data = 0x1B });
+        MacroRecorder.TrimStopGesture(events, null, 0x1B);
+        Require(events.Count == 1, "The local Escape stop must not be recorded as a held key.");
     }
 
     private static void CancelWithHeldInputs()

@@ -182,6 +182,10 @@ internal static class NativeMethods
     public static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PeekMessage(out MSG msg, nint window, uint min, uint max, uint flags);
+
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
 
     [DllImport("user32.dll")]
