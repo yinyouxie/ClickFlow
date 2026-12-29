@@ -110,6 +110,8 @@ internal sealed class MouseKeyboardPlayer(IInputSink? input = null)
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OverflowException or Win32Exception)
                     {
+                        // Release before constructing step diagnostics, even for a very large recording.
+                        ReleaseHeld();
                         var step = new MacroEditing(document).GetSteps().FindIndex(item => item.Last >= i) + 1;
                         throw new InvalidOperationException(L.T(
                             $"回放停在第 {step} 步。{ex.Message}",
@@ -212,18 +214,30 @@ internal sealed class MouseKeyboardPlayer(IInputSink? input = null)
 
     private void ReleaseHeld()
     {
+        if (_heldButtons.Count == 0 && _heldKeys.Count == 0) return;
+        ReleaseHeldInputs();
+    }
+
+    private void ReleaseHeldInputs()
+    {
         Exception? failure = null;
-        foreach (var button in _heldButtons)
+        void Release(Action sendUp)
         {
-            try { _input.MouseButton(button, false); }
-            catch (Exception ex) { failure ??= ex; }
+            // A failed SendInput of one event inserted nothing. Only retry that
+            // specific up once. A permanent failure must not skip the others.
+            for (var attempt = 0; ; attempt++)
+            {
+                try { sendUp(); return; }
+                catch (Win32Exception) when (attempt == 0) { }
+                catch (Exception ex) { failure ??= ex; return; }
+            }
         }
 
+        foreach (var button in _heldButtons)
+            Release(() => _input.MouseButton(button, false));
+
         foreach (var (key, held) in _heldKeys)
-        {
-            try { _input.Key(key, held.Scan, held.Extended, false); }
-            catch (Exception ex) { failure ??= ex; }
-        }
+            Release(() => _input.Key(key, held.Scan, held.Extended, false));
 
         _heldButtons.Clear();
         _heldKeys.Clear();

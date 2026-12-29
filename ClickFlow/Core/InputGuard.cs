@@ -31,6 +31,22 @@ internal sealed class InputGuard : IDisposable
 
     public bool IsRunning => _pump.IsRunning;
 
+    // Query only the initiating key, modifiers and mouse buttons, never typed text.
+    internal static bool HasHeldTrigger(int triggerKey) =>
+        HasHeldTrigger(triggerKey, NativeMethods.GetAsyncKeyState);
+
+    internal static bool HasHeldTrigger(int triggerKey, Func<int, short> keyState)
+    {
+        if (triggerKey > 0 && keyState(triggerKey) < 0) return true;
+        ReadOnlySpan<int> keys = [
+            (int)Keys.ControlKey, (int)Keys.ShiftKey, (int)Keys.Menu, (int)Keys.LWin, (int)Keys.RWin,
+            (int)Keys.LButton, (int)Keys.RButton, (int)Keys.MButton, (int)Keys.XButton1, (int)Keys.XButton2
+        ];
+        foreach (var key in keys)
+            if (keyState(key) < 0) return true;
+        return false;
+    }
+
     private void RequestStop()
     {
         try { _requestStop?.Invoke(); }

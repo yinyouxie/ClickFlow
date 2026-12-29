@@ -39,6 +39,7 @@ internal sealed partial class MainForm : Form
     private int _playbackLoops = 1;
     private bool _suppressUi;
     private bool _minimizedForRun;
+    private bool _waitingForRelease;
     private bool _loaded;
     private bool _closing;
     private bool _closeAfterSave;
@@ -156,8 +157,6 @@ internal sealed partial class MainForm : Form
         {
             _ = CheckUpdatesOnStartupAsync();
         }
-
-
 
         WarnAboutHotkeys();
         UpdateHotkeyLabels();
@@ -465,6 +464,13 @@ internal sealed partial class MainForm : Form
                 text = L.T("准备中", "Preparing");
                 dot = Theme.Amber;
                 pulse = true;
+                if (_waitingForRelease)
+                {
+                    text = L.T("等待松键", "Release keys");
+                    hudText = L.T("请松开快捷键和鼠标按键 · 3 秒后自动取消",
+                        "Release shortcut and mouse buttons · cancels after 3 s");
+                    break;
+                }
                 hudText = StopHotkeyAvailable
                     ? L.T($"准备开始 · {StopKeyLabel} 取消", $"Ready · {StopKeyLabel} cancel")
                     : L.T("准备开始 · 点击停止可取消", "Ready · Use Stop to cancel");
@@ -530,7 +536,12 @@ internal sealed partial class MainForm : Form
             return;
         }
 
-        _hud ??= new StatusHud();
+        if (_hud == null)
+        {
+            _hud = new StatusHud();
+            _hud.LocationChanged += RefreshPlaybackStopAreas;
+            _hud.SizeChanged += RefreshPlaybackStopAreas;
+        }
         _hud.ShowStopAction = _state == RunState.Playing;
         var signature = text + "|" + progress;
         if (_lastHudSignature != signature)

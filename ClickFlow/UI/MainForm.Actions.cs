@@ -7,6 +7,10 @@ internal sealed partial class MainForm
 {
     private void WireEvents()
     {
+        LocationChanged += RefreshPlaybackStopAreas;
+        SizeChanged += RefreshPlaybackStopAreas;
+        _headerStop.LocationChanged += RefreshPlaybackStopAreas;
+        _stopButton.LocationChanged += RefreshPlaybackStopAreas;
         _recordCard.Click += (sender, gesture) =>
         {
             if (_state == RunState.Recording) StopEverything(sender, gesture);
@@ -516,8 +520,8 @@ internal sealed partial class MainForm
                         $"Playback stopped at step 1. {ex.Message}"), ex);
                 }
             }
-            await PrepareForRunAsync(RunState.Playing, wasForeground, playbackCancellation.Token);
-            playbackCancellation.Token.ThrowIfCancellationRequested();
+            await PrepareForRunAsync(RunState.Playing, wasForeground, token);
+            if (!await WaitForInputReleaseAsync(HotkeyAction.Play, token)) return;
 
             _playbackPercent = 0;
             _playbackLoop = 1;
@@ -579,9 +583,14 @@ internal sealed partial class MainForm
         }
     }
 
-    private bool StartPlaybackInputGuard(CancellationTokenSource cancellation, out string error)
+    private void RefreshPlaybackStopAreas(object? sender, EventArgs e)
     {
-        var areas = new List<Rectangle>();
+        if (!_closing && _inputGuard.IsRunning) _inputGuard.UpdateStopAreas(PlaybackStopAreas());
+    }
+
+    private List<Rectangle> PlaybackStopAreas()
+    {
+        var areas = new List<Rectangle>(3);
         if (_hud != null && _hud.Visible)
         {
             areas.Add(_hud.Bounds);
@@ -596,8 +605,13 @@ internal sealed partial class MainForm
             areas.Add(_stopButton.RectangleToScreen(_stopButton.ClientRectangle));
         }
 
+        return areas;
+    }
+
+    private bool StartPlaybackInputGuard(CancellationTokenSource cancellation, out string error)
+    {
         return _inputGuard.Start(
-            areas, () => _player.IsPointerDown, () => _ = cancellation.CancelAsync(),
+            PlaybackStopAreas(), () => _player.IsPointerDown, () => _ = cancellation.CancelAsync(),
             _activeHotkeys.GetValueOrDefault(HotkeyAction.Stop),
             _activeHotkeys.GetValueOrDefault(HotkeyAction.Play), out error);
     }
@@ -660,7 +674,7 @@ internal sealed partial class MainForm
 
             ShowToast(L.T("连点准备中 · ", "Preparing auto click · ") + StopHintForAuto(), 2);
             await Task.Delay(foreground ? 700 : 220, _cts.Token);
-            _cts.Token.ThrowIfCancellationRequested();
+            if (!await WaitForInputReleaseAsync(HotkeyAction.AutoClick, _cts.Token)) return;
 
             _autoClicker.ResetCount();
             RefreshClickPlan();
@@ -801,6 +815,38 @@ internal sealed partial class MainForm
         ShowToast(L.T(
             $"已捕获坐标 ({_autoX.Value}, {_autoY.Value})",
             $"Captured position ({_autoX.Value}, {_autoY.Value})"), 2.5);
+    }
+
+    // A global shortcut may still be down when there is no countdown. Installing the
+    // guard now would swallow its physical key-up, and SendInput inherits modifier state.
+    private async Task<bool> WaitForInputReleaseAsync(HotkeyAction action, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var key = _activeHotkeys.GetValueOrDefault(action).Key;
+        if (!InputGuard.HasHeldTrigger(key)) return true;
+
+        _waitingForRelease = true;
+        RefreshShell();
+        var started = Environment.TickCount64;
+        try
+        {
+            do
+            {
+                if (Environment.TickCount64 - started >= 3000)
+                {
+                    ShowToast(L.T("启动已取消。请松开快捷键和鼠标按键后重试。",
+                        "Start cancelled. Release the shortcut and mouse buttons, then try again."), 5);
+                    return false;
+                }
+                await Task.Delay(20, token);
+                token.ThrowIfCancellationRequested();
+            } while (InputGuard.HasHeldTrigger(key));
+            return true;
+        }
+        finally
+        {
+            _waitingForRelease = false;
+        }
     }
 
     private async Task PrepareForRunAsync(

@@ -9,6 +9,13 @@ internal static class InputSafety
     public static void Check()
     {
         CheckStopGesture();
+        foreach (var heldKey in new[] { Keys.F2, Keys.ControlKey, Keys.ShiftKey, Keys.Menu, Keys.LWin, Keys.XButton2 })
+        {
+            Require(InputGuard.HasHeldTrigger((int)Keys.F2, key => key == (int)heldKey ? short.MinValue : (short)0),
+                $"A held trigger, modifier or mouse button must delay input ({heldKey}).");
+        }
+        Require(!InputGuard.HasHeldTrigger(0, key => key == (int)Keys.A ? short.MinValue : (short)1),
+            "Ignore unrelated keys and the GetAsyncKeyState recently-pressed bit.");
         CancelWithHeldInputs();
         CancelBeforeButtonDown();
         CheckFailedInjection();
@@ -91,6 +98,12 @@ internal static class InputSafety
         Require(failure.InnerException is Win32Exception && !player.IsPlaying &&
             sink.Events is ["65/0+", "66/0+", "65/0-"], "Only successfully pressed keys need release.");
         sink.Events.Clear();
+        sink.FailOn = null;
+        sink.FailOnceOn = "65/0-";
+        player.PlayAsync(doc, new() { RestoreCursor = false }, null, default).GetAwaiter().GetResult();
+        Require(sink.Events is ["65/0+", "66/0+", "65/0-", "65/0-", "66/0-"],
+            "Only a failed release may be retried, never a key-down or an already successful release.");
+        sink.Events.Clear();
         sink.FailOn = "65/0-";
         Expect<InvalidOperationException>(() => player.PlayAsync(doc, new(), null, default).GetAwaiter().GetResult());
         Require(!player.IsPlaying && sink.Events.Contains("66/0-") && sink.Events[^1] == "move 7,8",
@@ -163,6 +176,7 @@ internal static class InputSafety
         public bool CursorError { get; set; }
         public Action<string>? OnEvent { get; set; }
         public string? FailOn { get; set; }
+        public string? FailOnceOn { get; set; }
         public List<string> Events { get; } = [];
 
         public Point GetCursorPosition() => CursorError ? throw new Win32Exception(5) : _cursor;
@@ -183,6 +197,11 @@ internal static class InputSafety
         private void Add(string action)
         {
             Events.Add(action);
+            if (action == FailOnceOn)
+            {
+                FailOnceOn = null;
+                throw new Win32Exception(5);
+            }
             if (action == FailOn) throw new Win32Exception(5);
             OnEvent?.Invoke(action);
         }
