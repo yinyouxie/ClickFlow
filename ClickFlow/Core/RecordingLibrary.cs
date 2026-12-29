@@ -53,6 +53,9 @@ internal static class RecordingLibrary
 
     public static MacroDocument LoadDocument(RecordingEntry entry) => MacroStore.Load(entry.FilePath);
 
+    public static Task<MacroDocument> LoadDocumentAsync(RecordingEntry entry, CancellationToken token) =>
+        MacroStore.LoadAsync(entry.FilePath, token);
+
     public static RecordingEntry Update(RecordingEntry entry, MacroDocument document)
     {
         lock (Sync)
@@ -332,15 +335,16 @@ internal static class RecordingLibrary
         {
             var fileName = Path.GetFileName(path);
             var info = new FileInfo(path);
-            known.TryGetValue(fileName, out var previous);
-            if (previous != null && previous.FileSize == info.Length &&
-                (previous.FileWriteTimeUtcTicks == 0 || previous.FileWriteTimeUtcTicks == info.LastWriteTimeUtc.Ticks))
-            {
-                continue;
-            }
-
             try
             {
+                // A file may disappear or become unavailable during enumeration.
+                known.TryGetValue(fileName, out var previous);
+                if (previous != null && previous.FileSize == info.Length &&
+                    previous.FileWriteTimeUtcTicks == info.LastWriteTimeUtc.Ticks)
+                {
+                    continue;
+                }
+
                 var entry = BuildEntry(MacroStore.Load(path), info);
                 if (previous != null)
                 {
@@ -368,7 +372,7 @@ internal static class RecordingLibrary
             name = name[..77] + "…";
         }
 
-        var summary = DisplayActionBuilder.Build(document.Events, sortActions: false).Summary;
+        var summary = DisplayActionBuilder.Summarize(document.Events);
         return new RecordingEntry
         {
             Id = Path.GetFileNameWithoutExtension(file.Name),

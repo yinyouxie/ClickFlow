@@ -29,6 +29,17 @@ internal static class MacroStore
         return Read(file, path);
     }
 
+    internal static async Task<MacroDocument> LoadAsync(string path, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            64 * 1024, System.IO.FileOptions.Asynchronous | System.IO.FileOptions.SequentialScan);
+        var document = await JsonSerializer.DeserializeAsync<MacroDocument>(file, FileOptions, token)
+            .ConfigureAwait(false) ?? throw new InvalidDataException(L.T("这不是有效的轻录宏。", "This is not a valid ClickFlow macro."));
+        token.ThrowIfCancellationRequested();
+        return Validate(document, path, token);
+    }
+
     internal static MacroDocument Read(Stream file, string path)
     {
         var document = JsonSerializer.Deserialize<MacroDocument>(file, FileOptions)
@@ -36,7 +47,7 @@ internal static class MacroStore
         return Validate(document, path);
     }
 
-    private static MacroDocument Validate(MacroDocument document, string path)
+    private static MacroDocument Validate(MacroDocument document, string path, CancellationToken token = default)
     {
         if (document.Version is < 1 or > MacroDocument.CurrentVersion)
         {
@@ -66,6 +77,7 @@ internal static class MacroStore
         var isOrdered = true;
         for (var i = 0; i < document.Events.Count; i++)
         {
+            if ((i & 255) == 0) token.ThrowIfCancellationRequested();
             var evt = document.Events[i];
             if (!IsValid(evt, document.Version) || (evt.Wait != null && evt.Kind != MacroEventKind.WaitForWindow))
             {

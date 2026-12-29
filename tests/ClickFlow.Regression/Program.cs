@@ -122,6 +122,7 @@ try
     CheckWindowPlayback();
     CheckPreferences(settings);
     CheckUpdatePackage(root.FullName);
+    CheckTimeline(originalFile);
 
     var events = new List<MacroEvent>(200_000);
     for (var i = 0; i < 100_000; i++)
@@ -130,14 +131,76 @@ try
         events.Add(new MacroEvent { T = i * 2 + 1, Kind = MacroEventKind.KeyUp, Data = 65 });
     }
     var clock = Stopwatch.StartNew();
-    var summary = DisplayActionBuilder.Build(events, sortActions: false).Summary;
-    Require(summary.KeyCount == 100_000, "A large recording must retain every key press.");
-    Console.WriteLine($"200,000 events summarized in {clock.ElapsedMilliseconds} ms.");
+    var before = GC.GetAllocatedBytesForCurrentThread();
+    var summary = DisplayActionBuilder.Summarize(events);
+    var summaryBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+    var summaryMs = clock.ElapsedMilliseconds;
+    clock.Restart();
+    before = GC.GetAllocatedBytesForCurrentThread();
+    var preview = DisplayActionBuilder.Preview(events, 40);
+    var previewBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+    var previewMs = clock.ElapsedMilliseconds;
+    clock.Restart();
+    before = GC.GetAllocatedBytesForCurrentThread();
+    var full = DisplayActionBuilder.Build(events, sortActions: false);
+    var fullBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+    var fullMs = clock.ElapsedMilliseconds;
+    Require(summary.KeyCount == 100_000 && preview.Summary.KeyCount == 100_000 &&
+        preview.Actions.Count == 40 && preview.Actions.SequenceEqual(full.Actions.Take(40)),
+        "A large recording must retain every key press while limiting the preview.");
+    Require(summaryBytes < 128 * 1024 && previewBytes < 512 * 1024,
+        "History must not format or allocate a row per action outside the preview.");
+    Console.WriteLine($"200,000 events: summary {summaryMs} ms / {summaryBytes} B, preview {previewMs} ms / {previewBytes} B, " +
+        $"full timeline (unsorted) {fullMs} ms / {fullBytes} B allocated on the current thread.");
     Console.WriteLine("ClickFlow regression checks passed.");
 }
 finally
 {
     root.Delete(recursive: true);
+}
+
+static void CheckTimeline(string originalFile)
+{
+    List<MacroEvent> events =
+    [
+        new() { Kind = MacroEventKind.Down, T = 0 },
+        new() { Kind = MacroEventKind.KeyDown, Data = 0xA2, T = 0 },
+        new() { Kind = MacroEventKind.KeyDown, Data = 0xA1, T = 0 },
+        new() { Kind = MacroEventKind.KeyDown, Data = 'C', T = 0 },
+        new() { Kind = MacroEventKind.KeyDown, Data = 'C', T = 1 },
+        new() { Kind = MacroEventKind.KeyUp, Data = 'C', T = 10 },
+        new() { Kind = MacroEventKind.KeyDown, Data = 0xA2, T = 20 },
+        new() { Kind = MacroEventKind.KeyUp, Data = 0xA1, T = 25 },
+        new() { Kind = MacroEventKind.KeyUp, Data = 0xA2, T = 26 },
+        new() { Kind = MacroEventKind.Wheel, Data = 120, T = 30 },
+        new() { Kind = MacroEventKind.Wheel, Data = 240, T = 42 },
+        new() { Kind = MacroEventKind.Wheel, Data = 120, T = 43, Horizontal = true },
+        new() { Kind = MacroEventKind.Up, T = 80, X = 45 },
+        new() { Kind = MacroEventKind.WaitForWindow, T = 87, Wait = new("Example", 3000) },
+        new() { Kind = MacroEventKind.Down, T = 90 },
+        new() { Kind = MacroEventKind.KeyDown, Data = 'A', T = 100 }
+    ];
+    var full = DisplayActionBuilder.Build(events);
+    Require(full.Actions is [{ Kind: DisplayActionKind.Drag, DurationMs: 80 },
+        { Title: "Ctrl + Shift + C", DurationMs: 10 }, { Count: 3, DurationMs: 12 },
+        { Horizontal: true }, { Kind: DisplayActionKind.Wait }, { Kind: DisplayActionKind.Click },
+        { Title: "A" }], "Physical modifier keys, a held drag, scroll direction and pending keys must be preserved.");
+
+    var counts = DisplayActionBuilder.Summarize(events);
+    Require(counts is { ActionCount: 7, DragCount: 1, KeyCount: 2, ClickCount: 1, ScrollCount: 2, DurationMs: 100 },
+        "A summary must count actions with exactly the same rules as the full timeline.");
+    for (var n = 0; n <= full.Actions.Count; n++)
+    {
+        var result = DisplayActionBuilder.Preview(events, n);
+        Require(result.Actions.SequenceEqual(full.Actions.Take(n)) && result.Summary.ActionCount == counts.ActionCount,
+            "A bounded preview must include early drags, resolve held keys and handle ties deterministically.");
+    }
+
+    var cancelled = new CancellationToken(true);
+    RequireThrows<OperationCanceledException>(() => DisplayActionBuilder.Preview(events, 2, cancelled));
+    RequireThrows<OperationCanceledException>(() => MacroStore.LoadAsync(originalFile, cancelled).GetAwaiter().GetResult());
+    Require(MacroStore.LoadAsync(originalFile, default).GetAwaiter().GetResult().Events.Count ==
+        MacroStore.Load(originalFile).Events.Count, "Cancellable macro reads must use the same validation as imports.");
 }
 
 static void CheckEditing(string root, string originalPath)

@@ -6,6 +6,8 @@ namespace ClickFlow.UI.Controls;
 internal sealed class RecordingCard : Control
 {
     private const int MaxPreviewActions = 40;
+    private static readonly SemaphoreSlim PreviewReads = new(2, 2);
+    private CancellationTokenSource? _previewCancellation;
 
     private int HeaderHeight => S(72);
     private int RowHeight => S(44);
@@ -104,6 +106,8 @@ internal sealed class RecordingCard : Control
         _expanded = expanded;
         if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
         var revision = ++_loadRevision;
+        _previewCancellation?.Cancel();
+        _previewCancellation = null;
         _loading = expanded;
         _actions = null;
         _loadError = null;
@@ -165,21 +169,34 @@ internal sealed class RecordingCard : Control
 
     private async Task LoadActionsAsync(int revision)
     {
+        using var request = new CancellationTokenSource();
+        _previewCancellation = request;
+        var token = request.Token;
         try
         {
             var entry = Entry;
-            var (actions, total) = await Task.Run(() =>
+            var result = await Task.Run(async () =>
             {
-                var document = RecordingLibrary.LoadDocument(entry);
-                var result = DisplayActionBuilder.Build(document.Events);
-                var preview = result.Actions.GetRange(0, Math.Min(MaxPreviewActions, result.Actions.Count));
-                return (preview, result.Summary.ActionCount);
-            });
+                await PreviewReads.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    var document = await RecordingLibrary.LoadDocumentAsync(entry, token).ConfigureAwait(false);
+                    return DisplayActionBuilder.Preview(document.Events, MaxPreviewActions, token);
+                }
+                finally
+                {
+                    PreviewReads.Release();
+                }
+            }, token);
             if (CanApplyPreview(revision))
             {
-                _actions = actions;
-                _previewActionCount = total;
+                _actions = result.Actions;
+                _previewActionCount = result.Summary.ActionCount;
             }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A collapse, filter or page change superseded this request.
         }
         catch (Exception ex)
         {
@@ -190,6 +207,7 @@ internal sealed class RecordingCard : Control
         }
         finally
         {
+            if (_previewCancellation == request) _previewCancellation = null;
             if (CanApplyPreview(revision))
             {
                 _loading = false;
@@ -519,6 +537,9 @@ internal sealed class RecordingCard : Control
     {
         if (disposing)
         {
+            _loadRevision++;
+            _previewCancellation?.Cancel();
+            _previewCancellation = null;
             _actions = null;
         }
 
