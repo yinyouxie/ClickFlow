@@ -6,12 +6,12 @@ using ClickFlow.UI.Controls;
 
 internal static class DesktopSmoke
 {
-    public static void Run(string sample)
+    public static void Run(string sample, bool measure)
     {
         Exception? error = null;
         var thread = new Thread(() =>
         {
-            try { Verify(sample); }
+            try { Verify(sample, measure); }
             catch (Exception ex) { error = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -20,7 +20,7 @@ internal static class DesktopSmoke
         if (error != null) throw new InvalidOperationException("ClickFlow desktop smoke check failed.", error);
     }
 
-    private static void Verify(string sample)
+    private static void Verify(string sample, bool measure)
     {
         var root = Directory.CreateTempSubdirectory("ClickFlow-Smoke-");
         try
@@ -79,7 +79,7 @@ internal static class DesktopSmoke
             var nav = Field<SegmentedControl>(form, "_nav");
             nav.SelectedIndex = 1;
             nav.SelectedIndex = 0;
-            var switches = new double[100];
+            var switches = new double[measure ? 100 : 0];
             for (var index = 0; index < switches.Length; index++)
             {
                 var frame = Stopwatch.StartNew();
@@ -92,6 +92,7 @@ internal static class DesktopSmoke
             form.Size = form.MinimumSize;
             form.PerformLayout();
             VerifyMacroLayout(form);
+            VerifyPreparationStop(form, entries[0]);
             var record = Field<RecordCard>(form, "_recordCard");
             var play = Field<FlatButton>(form, "_playButton");
             var speed = Field<NumberStepper>(form, "_speedStepper");
@@ -126,7 +127,13 @@ internal static class DesktopSmoke
             english.Show();
             english.Size = english.MinimumSize;
             english.PerformLayout();
+            WaitForIdle(english);
             VerifyMacroLayout(english);
+            var englishSearch = Field<TextBox>(english, "_historySearch");
+            englishSearch.Text = "100";
+            VerifyMacroLayout(english);
+            englishSearch.Clear();
+            VerifyPreparationStop(english, entries[0]);
             Field<SegmentedControl>(english, "_nav").SelectedIndex = 1;
             VerifyAutoLayout(english);
             english.Close();
@@ -150,12 +157,47 @@ internal static class DesktopSmoke
                 VerifyButtons(keys);
                 VerifyThemePicker(language);
             }
-            Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, Chinese/English layouts, 22 palette swatches, DPI {form.DeviceDpi}, page switch P95 {switches[94]:F2} ms.");
+            var timing = measure ? $", page switch P95 {switches[94]:F2} ms" : "";
+            Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, Chinese/English layouts, 22 palette swatches, DPI {form.DeviceDpi}{timing}.");
         }
         finally
         {
             root.Delete(recursive: true);
         }
+    }
+
+    private static void WaitForIdle(MainForm form)
+    {
+        var clock = Stopwatch.StartNew();
+        while (Field<object>(form, "_state").ToString() != "Idle" && clock.ElapsedMilliseconds < 7000)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+        Require(Field<object>(form, "_state").ToString() == "Idle", "The UI must return to idle after stopping.");
+    }
+
+    private static void VerifyPreparationStop(MainForm form, RecordingEntry entry)
+    {
+        // No message pump between starting and cancelling: never run the sample against the desktop.
+        Call(form, "PlayEntryAsync", entry);
+        var cancel = Field<CancellationTokenSource>(form, "_cts");
+        var stop = Field<FlatButton>(form, "_headerStop");
+        var nav = Field<SegmentedControl>(form, "_nav");
+        try
+        {
+            var stopBounds = form.RectangleToClient(stop.RectangleToScreen(stop.ClientRectangle));
+            var tabs = form.RectangleToClient(nav.RectangleToScreen(nav.ClientRectangle));
+            Require(stop.Visible && stop.Enabled && form.ClientRectangle.Contains(stopBounds) &&
+                !tabs.IntersectsWith(stopBounds) && !nav.Enabled,
+                $"Stop must be visible during file loading. Stop {stopBounds} tabs {tabs} window {form.ClientSize}.");
+            Require(stop.Focus() && stop.Focused, "The independent Stop button must be keyboard focusable.");
+            stop.AccessibilityObject.DoDefaultAction();
+            Require(cancel.IsCancellationRequested, "Stop must cancel a pending load immediately.");
+        }
+        finally { cancel.Cancel(); }
+        WaitForIdle(form);
+        Require(!stop.Visible && nav.Enabled, "The toolbar must return after cancellation.");
     }
 
     private static void VerifyAccessibleControls(MainForm form, NumberStepper speed)
@@ -303,7 +345,8 @@ internal static class DesktopSmoke
         var searchLabel = search.Parent.Controls.OfType<Label>().Single();
         Require(searchLabel.Visible && searchLabel.Right <= search.Left &&
                 search.ClientSize.Width >= form.DeviceDpi,
-            "The search label and field should both be visible at the minimum width.");
+            $"The search label and field should both be visible at minimum width. DPI {form.DeviceDpi}, " +
+            $"window {form.ClientSize}, search {search.Bounds}, label {searchLabel.Bounds}, parent {search.Parent.ClientSize}.");
         var history = Field<FlowLayoutPanel>(form, "_historyFlow");
         Require(!history.HorizontalScroll.Visible &&
                 history.Controls.Cast<Control>().All(card => card.Right <= history.ClientSize.Width),

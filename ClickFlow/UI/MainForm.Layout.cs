@@ -229,6 +229,12 @@ internal sealed partial class MainForm
         var bounds = _pageHost.ClientRectangle;
         // Preserve the search and transport controls on small displays and at high scaling.
         var compact = bounds.Width < LogicalToDeviceUnits(900);
+        // At 150% with large English text each label needs room even when Clear appears.
+        // Narrower buttons omit their optional icon before truncating their text.
+        _historyEdit.Width = LogicalToDeviceUnits(compact ? 64 : 78);
+        _historyMore.Width = LogicalToDeviceUnits(compact ? 68 : 80);
+        _nav.Width = LogicalToDeviceUnits(compact ? 230 : 258);
+        _statusPill.Width = LogicalToDeviceUnits(compact ? 134 : 154);
         var column = LogicalToDeviceUnits(compact ? 300 : 346);
         if (_macroPage.ColumnStyles[0].Width != column)
         {
@@ -626,12 +632,15 @@ internal sealed partial class MainForm
         {
             var wide = center.Width >= LogicalToDeviceUnits(250);
             trailing.Width = LogicalToDeviceUnits(wide ? 58 : 28);
+            trailing.Visible = wide || _historySearch.TextLength != 0;
             _searchShortcut.Visible = wide && _historySearch.TextLength == 0;
         };
         _historySearch.TextChanged += (_, _) =>
         {
             _clearSearch.Visible = _historySearch.TextLength != 0;
-            _searchShortcut.Visible = !_clearSearch.Visible && center.Width >= LogicalToDeviceUnits(250);
+            var wide = center.Width >= LogicalToDeviceUnits(250);
+            trailing.Visible = wide || _historySearch.TextLength != 0;
+            _searchShortcut.Visible = wide && _historySearch.TextLength == 0;
         };
         field.Controls.Add(center);
         field.Click += (_, _) => _historySearch.Focus();

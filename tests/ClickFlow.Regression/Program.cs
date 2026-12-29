@@ -4,9 +4,14 @@ using System.IO.Compression;
 using System.Text.Json;
 using ClickFlow.Core;
 
-if (args is ["--ui-smoke", var uiSample])
+if (args is ["--ui-smoke" or "--ui-layout", var uiSample])
 {
-    DesktopSmoke.Run(Path.GetFullPath(uiSample));
+    try { DesktopSmoke.Run(Path.GetFullPath(uiSample), args[0] == "--ui-smoke"); }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine(ex);
+        Environment.ExitCode = 1;
+    }
     return;
 }
 
@@ -31,6 +36,9 @@ try
         "An explicit portable marker must keep the data next to the application.");
     Require(LocalMemory.ResolveDataDirectory(oldProgram, userData, profile) == profile,
         "An explicit profile override must take precedence.");
+
+    Require(LocalMemory.DataDirectory == profile && LocalMemory.RestoreAdjacentData() == null &&
+        !Directory.Exists(profile), "An override must skip automatic imports and never touch an adjacent profile.");
 
     var originalFile = Path.Combine(previousLibrary.FullName, "original.cfmacro");
     File.Copy(args[0], originalFile);
