@@ -19,6 +19,7 @@ internal class ModernCheckBox : Control
 
             _checked = value;
             Invalidate();
+            if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
             CheckedChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -38,11 +39,28 @@ internal class ModernCheckBox : Control
             ControlStyles.Selectable,
             true);
         BackColor = Color.Transparent;
-        Font = Theme.BodySmall;
+        Font = Theme.Body;
         Height = 24;
         Cursor = Cursors.Hand;
         TabStop = true;
         AccessibleRole = AccessibleRole.CheckButton;
+    }
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new CheckAccessibleObject(this);
+
+    private sealed class CheckAccessibleObject(ModernCheckBox owner) : ControlAccessibleObject(owner)
+    {
+        public override string? Name
+        {
+            get => owner.AccessibleName ?? owner.Text;
+            set => owner.AccessibleName = value;
+        }
+        public override AccessibleStates State => base.State | (owner.Checked ? AccessibleStates.Checked : 0);
+        public override string DefaultAction => owner.Checked ? L.T("取消选择", "Uncheck") : L.T("选择", "Check");
+        public override void DoDefaultAction()
+        {
+            if (owner.Enabled && owner.Visible) owner.OnClick(EventArgs.Empty);
+        }
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -139,7 +157,7 @@ internal class ModernCheckBox : Control
         if (e.KeyCode == Keys.Space)
         {
             Checked = !Checked;
-            e.Handled = true;
+            e.SuppressKeyPress = true;
         }
 
         base.OnKeyDown(e);

@@ -27,7 +27,12 @@ internal enum Glyph
     Palette,
     Settings,
     Import,
-    Search
+    Search,
+    Edit,
+    Pin,
+    More,
+    History,
+    Sliders
 }
 
 internal sealed record ThemePalette(
@@ -90,12 +95,12 @@ internal static class Theme
 
     public static Color Text { get; private set; } = Hex("#F2F5FA");
     public static Color TextSoft { get; private set; } = Hex("#C5CDDB");
-    public static Color Muted { get; private set; } = Hex("#8B96A9");
-    public static Color MutedDim { get; private set; } = Hex("#626D7E");
-    public static Color Accent { get; private set; } = Hex("#FF6B6B");
+    public static Color Muted { get; private set; } = Hex("#A6B1C4");
+    public static Color MutedDim { get; private set; } = Hex("#8896AB");
+    public static Color Accent { get; private set; } = Hex("#FF7889");
     public static Color AccentSoft { get; private set; } = Hex("#FF9A8A");
     public static Color Green { get; private set; } = Hex("#46D9A0");
-    public static Color Blue { get; private set; } = Hex("#6FA8FF");
+    public static Color Blue { get; private set; } = Hex("#8DB7FF");
     public static Color Amber { get; private set; } = Hex("#FFC857");
     public static Color Purple { get; private set; } = Hex("#B59BFF");
     public static Color Cyan { get; private set; } = Hex("#58D6E8");
@@ -129,16 +134,17 @@ internal static class Theme
     public static void ApplyFontScale(float scale)
     {
         scale = Math.Clamp(scale, 0.9f, 1.1f);
-        Body = MakeFont("Microsoft YaHei UI", 9F * scale, FontStyle.Regular);
-        BodySmall = MakeFont("Microsoft YaHei UI", 8.25F * scale, FontStyle.Regular);
-        BodyBold = MakeFont("Microsoft YaHei UI", 9F * scale, FontStyle.Bold);
-        Label = MakeFont("Microsoft YaHei UI", 10F * scale, FontStyle.Regular);
-        LabelBold = MakeFont("Microsoft YaHei UI", 10F * scale, FontStyle.Bold);
-        Heading = MakeFont("Microsoft YaHei UI", 12F * scale, FontStyle.Bold);
-        Hero = MakeFont("Microsoft YaHei UI", 18F * scale, FontStyle.Bold);
-        Display = MakeFont("Microsoft YaHei UI", 30F * scale, FontStyle.Bold);
-        TinyMono = MakeFont("Consolas", 8.25F * scale, FontStyle.Regular);
-        Mono = MakeFont("Consolas", 9F * scale, FontStyle.Regular);
+        var family = L.IsEnglish ? "Segoe UI" : "Microsoft YaHei UI";
+        Body = MakeFont(family, 10F * scale, FontStyle.Regular);
+        BodySmall = MakeFont(family, 9F * scale, FontStyle.Regular);
+        BodyBold = MakeFont(family, 10F * scale, FontStyle.Bold);
+        Label = MakeFont(family, 10F * scale, FontStyle.Regular);
+        LabelBold = MakeFont(family, 11F * scale, FontStyle.Bold);
+        Heading = MakeFont(family, 14F * scale, FontStyle.Bold);
+        Hero = MakeFont(family, 17F * scale, FontStyle.Bold);
+        Display = MakeFont(family, 30F * scale, FontStyle.Bold);
+        TinyMono = MakeFont("Consolas", 9F * scale, FontStyle.Regular);
+        Mono = MakeFont("Consolas", 10F * scale, FontStyle.Regular);
     }
 
     private static Font MakeFont(string family, float size, FontStyle style)
@@ -271,12 +277,12 @@ internal static class Theme
         {
             Text = Hex("#18202D");
             TextSoft = Hex("#344054");
-            Muted = Hex(HasGradient ? "#4A586B" : "#5E6B7C");
-            MutedDim = Hex(HasGradient ? "#69768A" : "#8793A3");
-            Accent = Hex("#D64550");
+            Muted = Hex(HasGradient ? "#4A586B" : "#536175");
+            MutedDim = Hex(HasGradient ? "#556277" : "#667384");
+            Accent = Hex("#BF334A");
             AccentSoft = Hex("#B83240");
-            Green = Hex("#0B8F63");
-            Blue = Hex("#2563EB");
+            Green = Hex("#087451");
+            Blue = Hex("#2357C7");
             Amber = Hex("#A16207");
             Purple = Hex("#6D28D9");
             Cyan = Hex("#0E7490");
@@ -285,20 +291,38 @@ internal static class Theme
         {
             Text = Hex("#F2F5FA");
             TextSoft = Hex("#C5CDDB");
-            Muted = Hex(HasGradient ? "#A9B2C4" : "#8B96A9");
-            MutedDim = Hex(HasGradient ? "#8B96A9" : "#626D7E");
-            Accent = Hex("#FF6B6B");
+            Muted = Hex(HasGradient ? "#A9B2C4" : "#A6B1C4");
+            MutedDim = Hex(HasGradient ? "#A6B1C4" : "#8896AB");
+            Accent = Hex("#FF7889");
             AccentSoft = Hex("#FF9A8A");
             Green = Hex("#46D9A0");
-            Blue = Hex("#6FA8FF");
+            Blue = Hex("#8DB7FF");
             Amber = Hex("#FFC857");
             Purple = Hex("#B59BFF");
             Cyan = Hex("#58D6E8");
         }
     }
 
-    public static Color Contrast(Color color) =>
-        Luminance(color) > 0.62 ? Hex("#101720") : Color.White;
+    // Compare the actual foreground choices using linearized sRGB.
+    public static Color Contrast(Color color)
+    {
+        var dark = Hex("#0B1120");
+        return ContrastRatio(color, dark) >= ContrastRatio(color, Color.White) ? dark : Color.White;
+    }
+
+    internal static double ContrastRatio(Color a, Color b)
+    {
+        static double Linear(byte channel)
+        {
+            var s = channel / 255.0;
+            return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        static double Relative(Color color) =>
+            0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+        var first = Relative(a);
+        var second = Relative(b);
+        return (Math.Max(first, second) + 0.05) / (Math.Min(first, second) + 0.05);
+    }
 
     public static Color MapForeground(Color color)
     {
@@ -361,7 +385,7 @@ internal static class Theme
     {
         switch (root)
         {
-            case RoundedPanel { SectionAccent: null } card:
+            case RoundedPanel card:
                 card.FillColor = MapColor(card.FillColor, oldPalette, newPalette);
                 card.BorderColor = MapForeground(MapColor(card.BorderColor, oldPalette, newPalette));
                 break;
@@ -392,17 +416,13 @@ internal static class Theme
         {
             RecolorControlTree(child, oldPalette, newPalette);
         }
-
-        if (root is RoundedPanel { SectionAccent: { } accent } section)
-        {
-            section.ApplySectionAccent(MapForeground(accent));
-        }
     }
 
     private static Color MapColor(Color color, ThemePalette oldPalette, ThemePalette newPalette)
     {
-        if (color == oldPalette.Bg) return newPalette.Bg;
+        // White shares its canvas and surface color. Opaque descendants here are panels.
         if (color == oldPalette.Surface) return newPalette.Surface;
+        if (color == oldPalette.Bg) return newPalette.Bg;
         if (color == oldPalette.SurfaceRaised) return newPalette.SurfaceRaised;
         if (color == oldPalette.SurfaceHover) return newPalette.SurfaceHover;
         if (color == oldPalette.Field) return newPalette.Field;
@@ -488,6 +508,7 @@ internal static class Theme
     public static void DrawGlyph(Graphics g, Glyph glyph, RectangleF r, Color color, float stroke = 1.8f)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        stroke *= Math.Max(1f, g.DpiX / 96f);
         using var pen = new Pen(color, stroke)
         {
             StartCap = LineCap.Round,
@@ -502,6 +523,41 @@ internal static class Theme
 
         switch (glyph)
         {
+            case Glyph.Edit:
+                g.DrawPolygon(pen, new PointF[] {
+                    new(cx - s * .36f, cy + s * .36f), new(cx - s * .29f, cy + s * .14f),
+                    new(cx + s * .20f, cy - s * .35f), new(cx + s * .35f, cy - s * .20f),
+                    new(cx - s * .14f, cy + s * .29f)});
+                g.DrawLine(pen, cx + s * .06f, cy + s * .36f, cx + s * .36f, cy + s * .36f);
+                break;
+            case Glyph.Pin:
+                g.DrawPolygon(pen, new PointF[] {
+                    new(cx - s * .24f, cy - s * .33f), new(cx + s * .24f, cy - s * .33f),
+                    new(cx + s * .16f, cy - s * .24f), new(cx + s * .16f, cy),
+                    new(cx + s * .29f, cy + s * .14f), new(cx - s * .29f, cy + s * .14f),
+                    new(cx - s * .16f, cy), new(cx - s * .16f, cy - s * .24f)});
+                g.DrawLine(pen, cx, cy + s * .14f, cx, cy + s * .37f);
+                break;
+            case Glyph.More:
+                for (var i = -1; i <= 1; i++)
+                    g.FillEllipse(brush, cx + i * s * .28f - s * .08f, cy - s * .08f, s * .16f, s * .16f);
+                break;
+            case Glyph.History:
+                g.DrawArc(pen, cx - s * .34f, cy - s * .34f, s * .68f, s * .68f, 200, 300);
+                g.DrawLines(pen, [new PointF(cx - s * .36f, cy - s * .29f),
+                    new PointF(cx - s * .34f, cy - s * .08f), new PointF(cx - s * .15f, cy - s * .1f)]);
+                g.DrawLines(pen, [new PointF(cx, cy - s * .17f), new PointF(cx, cy), new PointF(cx + s * .15f, cy + s * .09f)]);
+                break;
+            case Glyph.Sliders:
+                for (var i = -1; i <= 1; i++)
+                {
+                    var y = cy + i * s * .26f;
+                    var x = cx + (i == 0 ? .14f : -.14f) * s;
+                    g.DrawLine(pen, cx - s * .36f, y, x - s * .08f, y);
+                    g.DrawLine(pen, x + s * .08f, y, cx + s * .36f, y);
+                    g.DrawEllipse(pen, x - s * .08f, y - s * .08f, s * .16f, s * .16f);
+                }
+                break;
             case Glyph.Record:
             {
                 var d = s * 0.62f;

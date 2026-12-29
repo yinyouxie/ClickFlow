@@ -34,6 +34,7 @@ internal class NumberStepper : Control
                 _editor.Text = FormatValue();
             }
             Invalidate();
+            if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
             ValueChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -139,6 +140,23 @@ internal class NumberStepper : Control
         Controls.Add(_editor);
     }
 
+    protected override AccessibleObject CreateAccessibilityInstance() => new StepperAccessibleObject(this);
+
+    private sealed class StepperAccessibleObject(NumberStepper owner) : ControlAccessibleObject(owner)
+    {
+        public override string? Value
+        {
+            get => owner.DisplayValue();
+            set { if (owner.Enabled && value != null) owner.CommitValue(value); }
+        }
+
+        public override string DefaultAction => L.T("编辑数值", "Edit value");
+        public override void DoDefaultAction()
+        {
+            if (owner.Visible && owner.Enabled) owner.BeginEdit();
+        }
+    }
+
     private int ButtonWidth => Math.Min(LogicalToDeviceUnits(28),
         Math.Max(0, (Width - LogicalToDeviceUnits(30)) / 2));
 
@@ -159,7 +177,7 @@ internal class NumberStepper : Control
         Theme.FillRounded(e.Graphics, bounds, radius,
             Enabled ? Theme.Field : Theme.Blend(Theme.Field, Theme.Bg, 0.55));
         Theme.DrawRounded(e.Graphics, bounds, radius,
-            ContainsFocus && Enabled ? Theme.Alpha(Theme.Blue, 120) : Theme.Border);
+            ContainsFocus && Enabled ? Theme.Blue : Theme.Border, ContainsFocus ? LogicalToDeviceUnits(2) : 1);
 
         var buttonWidth = ButtonWidth;
         DrawStepButton(0, Glyph.Minus, _hoverLeft, Value > Min);
@@ -252,7 +270,7 @@ internal class NumberStepper : Control
         _editing = false;
         if (commit)
         {
-            CommitEditor();
+            CommitValue(_editor.Text);
         }
         _editor.Hide();
         Invalidate();
@@ -274,18 +292,18 @@ internal class NumberStepper : Control
         }
     }
 
-    private void CommitEditor()
+    private void CommitValue(string value)
     {
-        var text = _editor.Text.Trim();
+        var text = value.Trim();
         if (_suffix.Length > 0 && text.EndsWith(_suffix, StringComparison.OrdinalIgnoreCase))
         {
             text = text[..^_suffix.Length].Trim();
         }
-        text = text.Replace(",", string.Empty).Replace(" ", string.Empty);
+        text = text.Replace(" ", string.Empty);
 
         if (_scale == 1)
         {
-            if (int.TryParse(text, out var integer))
+            if (int.TryParse(text.Replace(",", string.Empty), out var integer))
             {
                 Value = integer;
             }

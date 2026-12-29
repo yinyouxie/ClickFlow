@@ -85,15 +85,17 @@ internal static class DesktopSmoke
             var record = Field<RecordCard>(form, "_recordCard");
             var play = Field<FlatButton>(form, "_playButton");
             var speed = Field<NumberStepper>(form, "_speedStepper");
+            VerifyAccessibleControls(form, speed);
+            VerifyContrast();
             var sections = new[] { record.Parent!.Parent!, play.Parent!.Parent!, speed.Parent!.Parent! }
                 .Cast<RoundedPanel>().ToArray();
             Require(sections[0].Bottom < sections[1].Top && sections[1].Bottom < sections[2].Top,
                 "Recording, playback controls and playback settings need separate vertical space.");
-            Require(sections.Select(card => card.FillColor).Distinct().Count() == sections.Length,
-                "The sidebar sections need distinct colors.");
+            Require(sections.All(card => card.FillColor == Theme.Surface && card.Controls[0].BackColor == Theme.Surface),
+                "Sidebar panels must use the shared, opaque theme surface.");
             var darkRecordingFill = sections[0].FillColor;
             Call(form, "ApplyTheme", Theme.Resolve("white", 0));
-            Require(sections[0].FillColor != darkRecordingFill && sections[0].SectionAccent == Theme.Accent &&
+            Require(sections[0].FillColor != darkRecordingFill && sections[0].FillColor == Theme.Surface &&
                     sections[0].Controls[0].BackColor == sections[0].FillColor && nav.SelectedTextColor == Theme.Text,
                 "Section backgrounds and active tab text must update together in a light theme.");
             nav.SelectedIndex = 1;
@@ -139,6 +141,51 @@ internal static class DesktopSmoke
         {
             root.Delete(recursive: true);
         }
+    }
+
+    private static void VerifyAccessibleControls(MainForm form, NumberStepper speed)
+    {
+        var delay = Field<SegmentedControl>(form, "_delaySeg");
+        var tabs = delay.AccessibilityObject;
+        Require(tabs.GetChildCount() == 3 && tabs.GetChild(2)!.Name == delay.Items[2],
+            "All delay choices must be discoverable.");
+        tabs.GetChild(2)!.DoDefaultAction();
+        Require(delay.SelectedIndex == 2 && tabs.GetSelected()!.State.HasFlag(AccessibleStates.Selected),
+            "Activating a choice must update its accessible selection.");
+        var moves = Field<ModernCheckBox>(form, "_recordMovesCheck");
+        var before = moves.Checked;
+        moves.AccessibilityObject.DoDefaultAction();
+        Require(moves.Checked != before && moves.AccessibilityObject.State.HasFlag(AccessibleStates.Checked) == moves.Checked,
+            "The checkbox must expose its changed state.");
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+            speed.AccessibilityObject.Value = "1,25×";
+            Require(speed.Value == 125, "A decimal comma in a localized speed must not be discarded.");
+            speed.AccessibilityObject.Value = "0.75";
+            Require(speed.Value == 75, "The invariant speed format must still be accepted.");
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = previous; }
+    }
+
+    private static void VerifyContrast()
+    {
+        var current = Theme.CurrentPalette;
+        try
+        {
+            foreach (var palette in Theme.Presets)
+            {
+                Theme.Apply(palette);
+                foreach (var color in new[] { Theme.Text, Theme.TextSoft, Theme.Muted })
+                    Require(Theme.ContrastRatio(color, Theme.Surface) >= 4.5,
+                        $"Low text contrast on {palette.Id} for {color}.");
+                foreach (var color in new[] { Theme.Blue, Theme.Accent, Theme.Green })
+                    Require(Theme.ContrastRatio(color, Theme.Contrast(color)) >= 4.5,
+                        $"Low button contrast on {palette.Id} for {color}.");
+            }
+        }
+        finally { Theme.Apply(current); }
     }
 
     private static void VerifyThemePicker(string language)

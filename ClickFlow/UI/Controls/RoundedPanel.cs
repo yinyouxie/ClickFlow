@@ -40,13 +40,10 @@ internal class RoundedPanel : Panel
         set { _showBorder = value; Invalidate(); }
     }
 
-    public Color? SectionAccent { get; private set; }
-
-    public void ApplySectionAccent(Color accent)
+    public void UseSurface()
     {
-        SectionAccent = accent;
-        FillColor = Theme.Blend(Theme.Surface, accent, Theme.IsLight ? 0.065 : 0.105);
-        BorderColor = Theme.Blend(Theme.Border, accent, 0.27);
+        FillColor = Theme.Surface;
+        BorderColor = Theme.Border;
         foreach (Control content in Controls)
         {
             content.BackColor = FillColor;

@@ -13,12 +13,12 @@ internal enum FlatButtonStyle
 internal class FlatButton : Control
 {
     private FlatButtonStyle _style = FlatButtonStyle.Tint;
-    private Color _accentColor = Theme.Green;
+    private Color _accentColor = Theme.Blue;
     private Glyph _icon = Glyph.None;
     private string _hotkey = string.Empty;
     private bool _hovered;
     private bool _pressed;
-    private float _radius = 12f;
+    private float _radius = 7f;
 
     public FlatButtonStyle Style
     {
@@ -75,6 +75,12 @@ internal class FlatButton : Control
 
     private sealed class ButtonAccessibleObject(FlatButton owner) : ControlAccessibleObject(owner)
     {
+        public override string? Name
+        {
+            get => owner.AccessibleName ?? owner.Text;
+            set => owner.AccessibleName = value;
+        }
+        public override string? KeyboardShortcut => string.IsNullOrEmpty(owner.Hotkey) ? base.KeyboardShortcut : owner.Hotkey;
         public override string? DefaultAction => L.T("按下", "Press");
 
         public override void DoDefaultAction()
@@ -101,7 +107,9 @@ internal class FlatButton : Control
 
         var fill = Style switch
         {
-            FlatButtonStyle.Solid => accent,
+            FlatButtonStyle.Solid => !enabled ? Theme.SurfaceHover : _pressed
+                ? Theme.Blend(accent, Theme.Bg, 0.15)
+                : _hovered ? Theme.Blend(accent, Theme.Text, 0.08) : accent,
             FlatButtonStyle.Tint => Theme.Alpha(accent, _pressed ? 44 : _hovered ? 34 : 22),
             FlatButtonStyle.Outline => _hovered || _pressed ? Theme.SurfaceHover : Theme.Field,
             _ => _pressed
@@ -135,11 +143,11 @@ internal class FlatButton : Control
                 e.Graphics,
                 RectangleF.Inflate(rect, -3, -3),
                 Math.Max(2, radius - 2),
-                Theme.Alpha(accent, 140),
-                1.2f);
+                Style == FlatButtonStyle.Solid ? Theme.Contrast(fill) : Theme.Text,
+                LogicalToDeviceUnits(2));
         }
 
-        var solidText = Theme.Contrast(AccentColor);
+        var solidText = enabled ? Theme.Contrast(fill) : Theme.MutedDim;
         var textColor = CustomTextColor ??
             (Style == FlatButtonStyle.Solid ? solidText : enabled ? Theme.Text : Theme.MutedDim);
         var iconColor = Style == FlatButtonStyle.Solid ? solidText : accent;
@@ -150,7 +158,7 @@ internal class FlatButton : Control
 
         if (IconOnly)
         {
-            var size = Math.Min(LogicalToDeviceUnits(18), Math.Min(Width, Height) - 4);
+            var size = Math.Min(LogicalToDeviceUnits(22), Math.Min(Width, Height) - 4);
             if (size <= 0)
             {
                 return;
@@ -181,7 +189,8 @@ internal class FlatButton : Control
                 showIcon = Icon != Glyph.None && labelWidth + iconSize + gap + 2 * pad <= Width;
             }
 
-            var x = pad;
+            var x = showIcon && hotkeyWidth == 0
+                ? Math.Max(pad, (Width - labelWidth - gap - iconSize) / 2) : pad;
             if (showIcon)
             {
                 var iconRect = new RectangleF(x, (Height - iconSize) / 2f + offset, iconSize, iconSize);
@@ -265,7 +274,7 @@ internal class FlatButton : Control
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        var shouldClick = e.Button == MouseButtons.Left &&
+        var shouldClick = _pressed && e.Button == MouseButtons.Left &&
                           ClientRectangle.Contains(e.Location) &&
                           Enabled;
         _pressed = false;
@@ -305,7 +314,7 @@ internal class FlatButton : Control
     {
         if (e.KeyCode is Keys.Space or Keys.Enter)
         {
-            e.Handled = true;
+            e.SuppressKeyPress = true;
             OnClick(EventArgs.Empty);
         }
 

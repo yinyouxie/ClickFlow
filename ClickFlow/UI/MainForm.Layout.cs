@@ -272,7 +272,7 @@ internal sealed partial class MainForm
         }, 0, 1);
         layout.Controls.Add(_recordMovesCheck, 0, 2);
         card.Controls.Add(layout);
-        card.ApplySectionAccent(Theme.Accent);
+        card.UseSurface();
         return card;
     }
 
@@ -309,7 +309,7 @@ internal sealed partial class MainForm
         actions.Controls.Add(_playButton, 0, 1);
         actions.Controls.Add(_stopButton, 1, 1);
         card.Controls.Add(actions);
-        card.ApplySectionAccent(Theme.Green);
+        card.UseSurface();
         return card;
     }
 
@@ -355,7 +355,7 @@ internal sealed partial class MainForm
         tip.Margin = new Padding(0, 4, 0, 0);
         AddSpanningRow(table, tip, 5);
         card.Controls.Add(table);
-        card.ApplySectionAccent(Theme.Purple);
+        card.UseSurface();
         return card;
     }
 
@@ -427,7 +427,7 @@ internal sealed partial class MainForm
         };
         position.Controls.Add(_captureButton, 0, 3);
         card.Controls.Add(position);
-        card.ApplySectionAccent(Theme.Cyan);
+        card.UseSurface();
         return card;
     }
 
@@ -465,7 +465,7 @@ internal sealed partial class MainForm
         AddField(table, 4, "点击次数", _autoCount);
         AddField(table, 5, "随机偏移", _autoJitter);
         card.Controls.Add(table);
-        card.ApplySectionAccent(Theme.Purple);
+        card.UseSurface();
         return card;
     }
 
@@ -560,7 +560,7 @@ internal sealed partial class MainForm
         layout.Controls.Add(history, 0, 2);
         layout.Controls.Add(pagination, 0, 3);
         card.Controls.Add(layout);
-        card.ApplySectionAccent(Theme.Blue);
+        card.UseSurface();
         return card;
     }
 
@@ -667,7 +667,7 @@ internal sealed partial class MainForm
         table.Controls.Add(_autoPulse, 0, 1);
         table.Controls.Add(bottom, 0, 2);
         card.Controls.Add(table);
-        card.ApplySectionAccent(Theme.Green);
+        card.UseSurface();
         return card;
     }
 

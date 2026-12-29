@@ -25,23 +25,14 @@ internal class LogoMark : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Width < 1 || Height < 1) return;
         var rect = new RectangleF(0, 0, Width, Height);
         using var gradient = new LinearGradientBrush(
             rect,
             Theme.Accent,
             Theme.Purple,
             135f);
-        Theme.FillRounded(e.Graphics, rect, 12, gradient);
-
-        using var shine = new LinearGradientBrush(
-            new RectangleF(0, 0, Width, Height * 0.55f),
-            Color.FromArgb(58, Color.White),
-            Color.FromArgb(0, Color.White),
-            90f);
-        using (var shinePath = Theme.Rounded(new RectangleF(0, 0, Width, Height * 0.58f), 12))
-        {
-            e.Graphics.FillPath(shine, shinePath);
-        }
+        Theme.FillRounded(e.Graphics, rect, Width * .25f, gradient);
 
         var cx = Width / 2f;
         var cy = Height / 2f;

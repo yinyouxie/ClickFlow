@@ -71,7 +71,8 @@ internal class StatusPill : Control
             ControlStyles.ResizeRedraw,
             true);
         BackColor = Color.Transparent;
-        Font = Theme.BodySmall;
+        Font = Theme.Body;
+        AccessibleRole = AccessibleRole.StatusBar;
         Height = 30;
         Width = 150;
         Text = L.T("待机", "Idle");
@@ -83,7 +84,9 @@ internal class StatusPill : Control
         get => base.Text;
         set
         {
+            if (base.Text == value) return;
             base.Text = value ?? string.Empty;
+            AccessibleName = base.Text;
             if (AutoWidth)
             {
                 var measured = TextRenderer.MeasureText(base.Text, Font);
@@ -102,16 +105,17 @@ internal class StatusPill : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(0, 0, Width, Height);
-        Theme.FillRounded(e.Graphics, rect, Height / 2f, Theme.SurfaceRaised);
-        Theme.DrawRounded(e.Graphics, rect, Height / 2f, Theme.BorderSoft);
-
-        var dotX = 15f;
+        var scale = DeviceDpi / 96f;
+        var size = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, TextFormatFlags.NoPadding);
+        var width = Math.Min(Width, size.Width + LogicalToDeviceUnits(39));
+        var rect = new RectangleF(Width - width, 0, width, Height);
+        Theme.FillRounded(e.Graphics, rect, Height / 2f, Theme.Blend(Theme.Surface, DotColor, .08));
+        var dotX = rect.Left + 15f * scale;
         var dotY = Height / 2f;
         if (Pulse)
         {
             var phase = Math.Clamp(_pulsePhase, 0f, 1f);
-            var glow = 3.5f + phase * 5f;
+            var glow = (3.5f + phase * 5f) * scale;
             Theme.FillRounded(
                 e.Graphics,
                 new RectangleF(dotX - glow, dotY - glow, glow * 2, glow * 2),
@@ -121,14 +125,14 @@ internal class StatusPill : Control
 
         using (var brush = new SolidBrush(DotColor))
         {
-            e.Graphics.FillEllipse(brush, dotX - 3.5f, dotY - 3.5f, 7, 7);
+            e.Graphics.FillEllipse(brush, dotX - 3.5f * scale, dotY - 3.5f * scale, 7 * scale, 7 * scale);
         }
 
         TextRenderer.DrawText(
             e.Graphics,
             Text,
             Font,
-            new Rectangle(26, 0, Math.Max(0, Width - 34), Height + 1),
+            new Rectangle((int)rect.Left + LogicalToDeviceUnits(25), 0, Math.Max(0, width - LogicalToDeviceUnits(34)), Height),
             Theme.TextSoft,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
