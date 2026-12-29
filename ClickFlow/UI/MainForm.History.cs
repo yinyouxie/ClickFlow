@@ -155,6 +155,7 @@ internal sealed partial class MainForm
         UpdateHistoryEmptyText();
         _historyEmpty.Visible = entries.Length == 0;
         _historyFlow.Visible = entries.Length > 0;
+        _historyPrevious.Visible = _historyNext.Visible = _historyPageLabel.Visible = _historyPages > 1;
         _historyPageLabel.Text = L.T($"第 {_historyPage + 1} / {_historyPages} 页", $"Page {_historyPage + 1} / {_historyPages}");
 
         var selected = _historyCards.Find(card => string.Equals(
@@ -164,9 +165,9 @@ internal sealed partial class MainForm
     }
 
     private void UpdateHistoryEmptyText() => _historyEmpty.Text = string.IsNullOrWhiteSpace(_historySearch.Text)
-        ? L.T($"还没有录制记录\n\n按 {RecordKeyLabel} 开始录制，停止后会自动保存在这里",
-            $"No recordings yet\n\nPress {RecordKeyLabel} to record; it will be saved here.")
-        : L.T("没有匹配的录制。", "No matching recordings.");
+        ? L.T("这里会显示你的录制\n\n点击「开始录制」，或拖入 .cfmacro 文件。",
+            "No recordings yet\n\nStart recording or drop a .cfmacro file here.")
+        : L.T("没有匹配的录制\n\n请换个关键词，或按 Esc 清空搜索。", "No matching recordings\n\nTry another name or press Esc in search to clear.");
 
     private void ResizeHistoryCards()
     {
@@ -280,6 +281,9 @@ internal sealed partial class MainForm
     private void SelectEntry(RecordingEntry? entry, RecordingCard? card = null, bool remember = true)
     {
         _selectedEntry = entry;
+        _playTarget.Text = entry?.Name ?? L.T("选择一条录制开始回放", "Select a recording to play");
+        _toolTip.SetToolTip(_playTarget, _playTarget.Text);
+        _playButton.AccessibleDescription = _playTarget.Text;
         if (remember && !string.Equals(_settings.LastRecordingFile, entry?.FileName, StringComparison.OrdinalIgnoreCase))
         {
             _settings.LastRecordingFile = entry?.FileName;

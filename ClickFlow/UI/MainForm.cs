@@ -238,6 +238,18 @@ internal sealed partial class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.Escape && _state == RunState.Idle && _historySearch.Focused &&
+            _historySearch.TextLength > 0)
+        {
+            _historySearch.Clear();
+            return true;
+        }
+        if (keyData == (Keys.Control | Keys.Tab) && _state == RunState.Idle)
+        {
+            SwitchMode(_mode == AppMode.Macro ? AppMode.Auto : AppMode.Macro);
+            _nav.Focus();
+            return true;
+        }
         if (keyData == (Keys.Control | Keys.F) && _state == RunState.Idle)
         {
             SwitchMode(AppMode.Macro);
@@ -404,7 +416,6 @@ internal sealed partial class MainForm : Form
         }
 
         _state = state;
-        _recordCard.IsRecording = state == RunState.Recording;
         if (HasActiveAnimation)
         {
             _uiTimer.Start();
@@ -534,7 +545,7 @@ internal sealed partial class MainForm : Form
             : L.T(
                 $"{AutoKeyLabel} 开始连点 · {CaptureKeyLabel} 捕获坐标 · {StopKeyLabel} 随时停止",
                 $"{AutoKeyLabel} auto click · {CaptureKeyLabel} pick position · {StopKeyLabel} stop");
-        var color = Theme.MutedDim;
+        var color = Theme.Muted;
 
         if (_state == RunState.Recording)
         {
@@ -602,6 +613,9 @@ internal sealed partial class MainForm : Form
         _importButton.Enabled = idle;
         _folderButton.Enabled = idle;
         UpdateHistoryControls();
+        _settingsButton.Visible = _helpButton.Visible = !canStop;
+        _headerStop.Visible = canStop;
+        _clearSearch.Enabled = idle;
         _settingsButton.Enabled = idle;
         _nav.Enabled = idle;
 
@@ -634,18 +648,12 @@ internal sealed partial class MainForm : Form
         _autoStopButton.Enabled = canStop;
 
         UpdateCoordinateControls();
-        _recordCard.Hint = _unsavedRecording != null && idle
-            ? L.T("点击重试 · Ctrl+S 另存", "Retry here or Ctrl+S to save as")
-            : _state == RunState.Recording
-            ? L.T(
-                $"按 {RecordKeyLabel} 或 {StopKeyLabel} 停止",
-                $"Press {RecordKeyLabel} or {StopKeyLabel} to stop")
-            : _settings.StartDelaySeconds <= 0
-                ? L.T("点击后立即开始", "Starts immediately")
-                : L.T(
-                    $"{_settings.StartDelaySeconds} 秒倒计时后开始",
-                    $"Starts after {_settings.StartDelaySeconds}s");
-
+        var retry = _unsavedRecording != null && idle;
+        var hint = retry ? L.T("Ctrl+S 另存", "Ctrl+S to save as")
+            : _state == RunState.Recording ? StopHintForRecording()
+            : _settings.StartDelaySeconds <= 0 ? L.T("立即开始", "Starts immediately")
+            : L.T($"{_settings.StartDelaySeconds} 秒倒计时后开始", $"Starts after {_settings.StartDelaySeconds}s");
+        _recordCard.SetAction(_state == RunState.Recording, retry, hint);
     }
 
     private void UpdateCoordinateControls()

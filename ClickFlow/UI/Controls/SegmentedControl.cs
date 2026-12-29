@@ -177,7 +177,7 @@ internal class SegmentedControl : Control
                 Theme.DrawGlyph(g, icon, new Rectangle(left, rect.Top + (rect.Height - iconSize) / 2,
                     iconSize, iconSize), selected && Enabled ? AccentColor : ink);
                 text.X = left + iconSize + gap;
-                text.Width = labelWidth;
+                text.Width = labelWidth + gap;
             }
             TextRenderer.DrawText(g, label, Font, text, ink, flags | TextFormatFlags.HorizontalCenter);
         }

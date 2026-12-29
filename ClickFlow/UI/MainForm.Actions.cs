@@ -137,7 +137,7 @@ internal sealed partial class MainForm
             return;
         }
 
-        _recordCard.HotkeyLabel = RecordKeyLabel;
+        _recordCard.Hotkey = RecordHotkeyAvailable ? RecordKeyLabel : string.Empty;
         _playButton.Hotkey = PlayHotkeyAvailable ? PlayKeyLabel : string.Empty;
         _stopButton.Hotkey = StopHotkeyAvailable ? StopKeyLabel : string.Empty;
         _autoStartButton.Hotkey = AutoHotkeyAvailable ? AutoKeyLabel : string.Empty;
@@ -568,6 +568,10 @@ internal sealed partial class MainForm
             areas.Add(_hud.Bounds);
         }
 
+        if (_headerStop.Visible && WindowState != FormWindowState.Minimized)
+        {
+            areas.Add(_headerStop.RectangleToScreen(_headerStop.ClientRectangle));
+        }
         if (_stopButton.Visible && WindowState != FormWindowState.Minimized)
         {
             areas.Add(_stopButton.RectangleToScreen(_stopButton.ClientRectangle));

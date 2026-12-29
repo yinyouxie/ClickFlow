@@ -18,6 +18,8 @@ internal class FlatButton : Control
     private string _hotkey = string.Empty;
     private bool _hovered;
     private bool _pressed;
+    protected bool Pressed => _pressed;
+    protected bool Hovered => _hovered;
     private float _radius = 7f;
 
     public FlatButtonStyle Style
