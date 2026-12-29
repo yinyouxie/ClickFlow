@@ -229,7 +229,15 @@ internal sealed partial class MainForm : Form
         if (m.Msg == NativeMethods.WM_HOTKEY)
         {
             var id = m.WParam.ToInt32();
-            BeginInvoke(new Action(() => HandleHotkey(id)));
+            var action = (HotkeyAction)(id - FirstHotkeyId);
+            var data = (long)m.LParam;
+            if (!_closing && m.HWnd == _hotkeyHandle && _activeHotkeys.TryGetValue(action, out var binding) &&
+                binding.Key == ((data >> 16) & 0xffff) && (uint)binding.Modifiers == (data & 0x000f))
+            {
+                // Deliver stop immediately, without queuing a second callback behind UI work.
+                if (action == HotkeyAction.Stop && CanStop) StopEverything();
+                else if (NativeMethods.IsWindowEnabled(Handle)) BeginInvoke(() => HandleHotkey(id));
+            }
             return;
         }
 
@@ -287,12 +295,18 @@ internal sealed partial class MainForm : Form
 
     private void HandleHotkey(int id)
     {
-        if (_closing || !NativeMethods.IsWindowEnabled(Handle) || _state is RunState.Loading or RunState.Saving)
+        var action = (HotkeyAction)(id - FirstHotkeyId);
+        if (_closing || !_activeHotkeys.ContainsKey(action) || _state == RunState.Saving) return;
+        if (CanStop && (action == HotkeyAction.Stop ||
+            (_state == RunState.Loading && action == HotkeyAction.Play) ||
+            (_state == RunState.Preparing && action is HotkeyAction.Record or HotkeyAction.Play or HotkeyAction.AutoClick)))
         {
+            StopEverything();
             return;
         }
+        if (_state == RunState.Loading || !NativeMethods.IsWindowEnabled(Handle)) return;
 
-        switch ((HotkeyAction)(id - FirstHotkeyId))
+        switch (action)
         {
             case HotkeyAction.Record:
                 if (_state == RunState.Recording)
@@ -346,7 +360,8 @@ internal sealed partial class MainForm : Form
             case HotkeyAction.Capture:
                 if (_state == RunState.Idle)
                 {
-                    CaptureCursorPosition(switchToAuto: true);
+                    try { CaptureCursorPosition(switchToAuto: true); }
+                    catch (Exception ex) { HandleError(ex); }
                 }
                 else
                 {
@@ -368,6 +383,8 @@ internal sealed partial class MainForm : Form
             HandleError(ex);
         }
     }
+
+    private bool CanStop => HasActiveAnimation || (_state == RunState.Loading && _cts != null);
 
     private bool HasActiveAnimation =>
         _state is RunState.Preparing or RunState.Recording or RunState.Playing or RunState.AutoClicking;
@@ -443,7 +460,9 @@ internal sealed partial class MainForm : Form
                 text = L.T("准备中", "Preparing");
                 dot = Theme.Amber;
                 pulse = true;
-                hudText = L.T($"准备开始 · {StopKeyLabel} 取消", $"Ready · {StopKeyLabel} cancel");
+                hudText = StopHotkeyAvailable
+                    ? L.T($"准备开始 · {StopKeyLabel} 取消", $"Ready · {StopKeyLabel} cancel")
+                    : L.T("准备开始 · 点击停止可取消", "Ready · Use Stop to cancel");
                 break;
             case RunState.Recording:
                 text = L.T("录制中 ", "Recording ") + Theme.FormatClock(_recorder.ElapsedMs);
@@ -537,9 +556,7 @@ internal sealed partial class MainForm : Form
 
         if (_state == RunState.Recording)
         {
-            text = L.T(
-                $"正在录制 · 按 {RecordKeyLabel} 或 {StopKeyLabel} 停止",
-                $"Recording · press {RecordKeyLabel} or {StopKeyLabel} to stop");
+            text = L.T("正在录制 · ", "Recording · ") + StopHintForRecording();
             color = Theme.Muted;
         }
         else if (_state == RunState.Playing)
@@ -551,16 +568,13 @@ internal sealed partial class MainForm : Form
         }
         else if (_state == RunState.AutoClicking)
         {
-            text = L.T(
-                $"正在自动连点 · 按 {AutoKeyLabel} 或 {StopKeyLabel} 停止",
-                $"Auto clicking · press {AutoKeyLabel} or {StopKeyLabel} to stop");
+            text = L.T("正在自动连点 · ", "Auto clicking · ") + StopHintForAuto();
             color = Theme.Muted;
         }
 
-        if (_state == RunState.Idle &&
-            (!StopHotkeyAvailable || !RecordHotkeyAvailable))
+        if (_state == RunState.Idle && _activeHotkeys.Count != HotkeyActions.Length)
         {
-            text = L.T("部分快捷键被占用，窗口按钮仍然可用", "Some hotkeys are occupied; window buttons still work");
+            text = L.T("部分快捷键不可用，请在设置中检查", "Some shortcuts are unavailable. Check Settings.");
             color = Theme.Amber;
         }
 
@@ -594,7 +608,7 @@ internal sealed partial class MainForm : Form
     private void UpdateUiEnabled()
     {
         var idle = _state == RunState.Idle;
-        var canStop = _state is RunState.Preparing or RunState.Recording or RunState.Playing or RunState.AutoClicking;
+        var canStop = CanStop;
         _playButton.Enabled = idle && _selectedEntry != null;
         _stopButton.Enabled = canStop;
         _recordCard.Enabled = idle || _state == RunState.Recording;
@@ -762,13 +776,6 @@ internal sealed partial class MainForm : Form
     {
         if (RecordHotkeyAvailable) return L.T($"{RecordKeyLabel} 停止", $"{RecordKeyLabel} stop");
         if (StopHotkeyAvailable) return L.T($"{StopKeyLabel} 停止", $"{StopKeyLabel} stop");
-        return L.T("使用窗口按钮停止", "Use the window button to stop");
-    }
-
-    private string StopHintForPlayback()
-    {
-        if (StopHotkeyAvailable) return L.T($"{StopKeyLabel} 停止", $"{StopKeyLabel} stop");
-        if (PlayHotkeyAvailable) return L.T($"{PlayKeyLabel} 停止", $"{PlayKeyLabel} stop");
         return L.T("使用窗口按钮停止", "Use the window button to stop");
     }
 

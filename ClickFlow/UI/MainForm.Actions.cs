@@ -120,12 +120,8 @@ internal sealed partial class MainForm
         _toolTip.SetToolTip(_settingsButton, L.T("设置", "Settings"));
         _toolTip.SetToolTip(_importButton, L.T("把外部 .cfmacro 导入录制历史 (Ctrl+O)", "Import an external .cfmacro (Ctrl+O)"));
         _toolTip.SetToolTip(_folderButton, L.T("打开录制文件所在文件夹", "Open the recordings folder"));
-        _toolTip.SetToolTip(_captureButton, L.T("读取当前鼠标坐标；也可以在任意窗口按 F5", "Read the current cursor position; F5 works anywhere"));
         _toolTip.SetToolTip(_speedStepper, L.T("每次 ±0.25×；也可以点击数字直接输入", "Steps by 0.25×; click the number to type"));
         _toolTip.SetToolTip(_loopStepper, L.T("点击数字直接输入循环次数，范围 1–999", "Click the number to type loops (1–999)"));
-        _toolTip.SetToolTip(_recordCard, L.T("开始或停止录制 (F1)", "Start or stop recording (F1)"));
-        _toolTip.SetToolTip(_playButton, L.T("回放选中的录制 (F2)", "Replay the selected recording (F2)"));
-        _toolTip.SetToolTip(_stopButton, L.T("立即停止录制、回放或连点 (F3)", "Stop recording, playback or auto click (F3)"));
     }
 
     private void UpdateHotkeyLabels()
@@ -152,7 +148,9 @@ internal sealed partial class MainForm
         _toolTip.SetToolTip(_recordCard, L.T($"开始或停止录制 ({RecordKeyLabel})", $"Start or stop recording ({RecordKeyLabel})"));
         _toolTip.SetToolTip(_playButton, L.T($"回放选中的录制 ({PlayKeyLabel})", $"Replay the selected recording ({PlayKeyLabel})"));
         _toolTip.SetToolTip(_stopButton, L.T($"立即停止录制、回放或连点 ({StopKeyLabel})", $"Stop recording, playback or auto click ({StopKeyLabel})"));
-        _toolTip.SetToolTip(_captureButton, L.T($"3 秒后取坐标，也可以按 {CaptureKeyLabel} 立即拾取", $"Pick after 3 seconds or press {CaptureKeyLabel} now"));
+        _toolTip.SetToolTip(_captureButton, _activeHotkeys.ContainsKey(HotkeyAction.Capture)
+            ? L.T($"3 秒后取坐标，也可以按 {CaptureKeyLabel} 立即拾取", $"Pick after 3 seconds or press {CaptureKeyLabel} now")
+            : L.T("3 秒后取坐标", "Pick after 3 seconds"));
 
         UpdateFooter();
     }
@@ -297,7 +295,7 @@ internal sealed partial class MainForm
             SetState(RunState.Recording);
             _cts.Dispose();
             _cts = null;
-            ShowToast(L.T($"录制已开始 · 按 {RecordKeyLabel} 停止", $"Recording · press {RecordKeyLabel} to stop"), 2.5);
+            ShowToast(L.T("录制已开始 · ", "Recording · ") + StopHintForRecording(), 2.5);
         }
         catch (OperationCanceledException)
         {
@@ -460,18 +458,21 @@ internal sealed partial class MainForm
         {
             var displays = GetDisplayAreas();
             var virtualSize = SystemInformation.VirtualScreen.Size;
-            var (document, displayStatus) = await Task.Run(() =>
+            var token = playbackCancellation.Token;
+            var (document, displayStatus) = await Task.Run(async () =>
             {
-                var macro = trial ?? RecordingLibrary.LoadDocument(entry);
+                var macro = trial ?? await RecordingLibrary.LoadDocumentAsync(entry, token).ConfigureAwait(false);
                 return (macro, macro.TargetWindow == null
-                    ? CheckPlaybackDisplays(macro, displays, virtualSize)
+                    ? CheckPlaybackDisplays(macro, displays, virtualSize, token)
                     : PlaybackDisplayStatus.Match);
-            }, playbackCancellation.Token);
+            }, token);
+            token.ThrowIfCancellationRequested();
             if (_closing || !ConfirmPlaybackDisplays(displayStatus))
             {
                 return;
             }
 
+            token.ThrowIfCancellationRequested();
             SetState(RunState.Preparing);
             var proceed = await CountdownOverlay.RunAsync(
                 this,
@@ -484,12 +485,13 @@ internal sealed partial class MainForm
                 return;
             }
 
+            token.ThrowIfCancellationRequested();
             nint initialWindow = 0;
             if (document.TargetWindow is { } target && document.Events[0].Kind != MacroEventKind.WaitForWindow)
             {
                 try
                 {
-                    initialWindow = WindowPlayback.Resolve(target);
+                    initialWindow = WindowPlayback.Resolve(target, token);
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -619,23 +621,27 @@ internal sealed partial class MainForm
             var foreground = IsOurAppForeground();
             var canMinimize = CanMinimizeSafely(RunState.AutoClicking);
 
-            if (foreground && options.UseCurrentPosition && !canMinimize)
+            if (!canMinimize)
             {
-                ShowToast(L.T(
-                    $"请先切换到目标窗口再按 {AutoKeyLabel}",
-                    $"Switch to the target window, then press {AutoKeyLabel}"), 4);
+                ShowToast(L.T("没有可用的全局停止键，请先在设置中更改急停或连点快捷键。",
+                    "No global stop key is available. Change the Stop or Auto click shortcut in Settings."), 7);
                 return;
             }
 
-            if (foreground && canMinimize)
+            if (!options.UseCurrentPosition && !InputInjector.Instance.IsOnScreen(new Point(options.X, options.Y)))
+            {
+                ShowToast(L.T("固定坐标不在当前显示器范围内，请重新取坐标。",
+                    "The fixed point is outside your displays. Pick a new position."), 5);
+                return;
+            }
+
+            if (foreground)
             {
                 _minimizedForRun = true;
                 WindowState = FormWindowState.Minimized;
             }
 
-            ShowToast(L.T(
-                $"连点准备中 · 按 {StopKeyLabel} 取消",
-                $"Preparing auto click · press {StopKeyLabel} to cancel"), 2);
+            ShowToast(L.T("连点准备中 · ", "Preparing auto click · ") + StopHintForAuto(), 2);
             await Task.Delay(foreground ? 700 : 220, _cts.Token);
             _cts.Token.ThrowIfCancellationRequested();
 
@@ -706,6 +712,7 @@ internal sealed partial class MainForm
             case RunState.Idle:
                 ShowToast(L.T("当前没有进行中的操作", "Nothing is running"), 1.6);
                 return;
+            case RunState.Loading when _cts != null:
             case RunState.Preparing:
             case RunState.Playing:
             case RunState.AutoClicking:
@@ -754,7 +761,7 @@ internal sealed partial class MainForm
             return;
         }
 
-        var point = Cursor.Position;
+        var point = InputInjector.Instance.GetCursorPosition();
         _suppressUi = true;
         _autoPositionSeg.SelectedIndex = 1;
         _autoX.Value = Math.Clamp(point.X, _autoX.Min, _autoX.Max);
@@ -876,19 +883,27 @@ internal sealed partial class MainForm
         }).ToArray();
 
     private static PlaybackDisplayStatus CheckPlaybackDisplays(
-        MacroDocument document, DisplayArea[] displays, Size virtualSize)
+        MacroDocument document, DisplayArea[] displays, Size virtualSize, CancellationToken token)
     {
         var bounds = displays.Select(area => new Rectangle(area.X, area.Y, area.Width, area.Height)).ToArray();
         var hasPointerEvents = false;
         foreach (var evt in document.Events)
         {
+            token.ThrowIfCancellationRequested();
             if (!evt.IsPointer)
             {
                 continue;
             }
 
             hasPointerEvents = true;
-            if (!Array.Exists(bounds, area => area.Contains(evt.X, evt.Y)))
+            var onScreen = false;
+            foreach (var area in bounds)
+            {
+                if (!area.Contains(evt.X, evt.Y)) continue;
+                onScreen = true;
+                break;
+            }
+            if (!onScreen)
             {
                 return PlaybackDisplayStatus.Offscreen;
             }

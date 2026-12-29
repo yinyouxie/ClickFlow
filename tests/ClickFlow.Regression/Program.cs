@@ -300,6 +300,11 @@ static void CheckPreferences(AppSettings settings)
     var key = new HotkeyBinding((int)'K', HotkeyModifiers.Control | HotkeyModifiers.Shift);
     Require(key.IsValid && !new HotkeyBinding((int)'K').IsValid &&
         !new HotkeyBinding((int)'F', HotkeyModifiers.Control).IsValid, "Global shortcuts must leave ordinary typing and History search alone.");
+    Require(!new HotkeyBinding(0x09, HotkeyModifiers.Control).IsValid &&
+        !new HotkeyBinding(0x73, HotkeyModifiers.Alt).IsValid && !new HotkeyBinding(0x7B).IsValid &&
+        !new HotkeyBinding(0x2E, HotkeyModifiers.Control | HotkeyModifiers.Alt).IsValid &&
+        Enum.GetValues<HotkeyAction>().All(action => HotkeyBinding.Default(action).IsValid),
+        "Leave Tab navigation, Alt+F4, F12 and Ctrl+Alt+Delete available to the desktop.");
     var chord = new HotkeyChordState();
     chord.Update(0xA2, true);
     chord.Update(0xA3, true);
