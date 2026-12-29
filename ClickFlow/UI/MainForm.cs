@@ -652,7 +652,7 @@ internal sealed partial class MainForm : Form
         _autoCount.Enabled = idle;
         _autoJitter.Enabled = idle;
         _captureButton.Enabled = idle;
-        _autoStartButton.Enabled = idle;
+        _autoStartButton.Enabled = idle && CanMinimizeSafely(RunState.AutoClicking);
         _autoStopButton.Enabled = canStop;
 
         UpdateCoordinateControls();

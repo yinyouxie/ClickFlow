@@ -144,14 +144,21 @@ internal sealed partial class MainForm
         _captureHintLabel.Text = _activeHotkeys.ContainsKey(HotkeyAction.Capture)
             ? L.T($"{CaptureKeyLabel} 取坐标", $"{CaptureKeyLabel} pick")
             : L.T("取坐标", "Pick");
-        _autoFooterHint.Text = L.T(
-            $"短暂准备后开始连点 · {StopHintForAuto()}",
-            $"Starts after a short delay · {StopHintForAuto()}");
+        var safeAuto = CanMinimizeSafely(RunState.AutoClicking);
+        _autoStartButton.Enabled = _state == RunState.Idle && safeAuto;
+        _autoFooterHint.ForeColor = safeAuto ? Theme.Muted : Theme.Amber;
+        _autoFooterHint.Text = safeAuto
+            ? L.T($"短暂准备后开始连点 · {StopHintForAuto()}", $"Starts after a short delay · {StopHintForAuto()}")
+            : L.T("连点已禁用，请在设置中更改急停或连点快捷键。", "Change Stop or Auto click in Settings to enable clicks.");
+        _autoStartButton.AccessibleDescription = _autoFooterHint.Text;
+        _toolTip.SetToolTip(_autoStartButton, _autoFooterHint.Text);
         UpdateHistoryEmptyText();
 
-        _toolTip.SetToolTip(_recordCard, L.T($"开始或停止录制 ({RecordKeyLabel})", $"Start or stop recording ({RecordKeyLabel})"));
-        _toolTip.SetToolTip(_playButton, L.T($"回放选中的录制 ({PlayKeyLabel})", $"Replay the selected recording ({PlayKeyLabel})"));
-        _toolTip.SetToolTip(_stopButton, L.T($"立即停止录制、回放或连点 ({StopKeyLabel})", $"Stop recording, playback or auto click ({StopKeyLabel})"));
+        static string WithKey(FlatButton button, string text) =>
+            button.Hotkey.Length == 0 ? text : $"{text} ({button.Hotkey})";
+        _toolTip.SetToolTip(_recordCard, WithKey(_recordCard, L.T("开始或停止录制", "Start or stop recording")));
+        _toolTip.SetToolTip(_playButton, WithKey(_playButton, L.T("回放选中的录制", "Replay the selected recording")));
+        _toolTip.SetToolTip(_stopButton, WithKey(_stopButton, L.T("立即停止录制、回放或连点", "Stop recording, playback or auto click")));
         _toolTip.SetToolTip(_captureButton, _activeHotkeys.ContainsKey(HotkeyAction.Capture)
             ? L.T($"3 秒后取坐标，也可以按 {CaptureKeyLabel} 立即拾取", $"Pick after 3 seconds or press {CaptureKeyLabel} now")
             : L.T("3 秒后取坐标", "Pick after 3 seconds"));

@@ -30,6 +30,7 @@ internal sealed partial class MainForm
         UnregisterHotkeys();
         _hotkeyHandle = Handle;
         var diagnostics = new List<string>();
+        var attempted = new HashSet<(HotkeyAction, HotkeyBinding)>();
         var actions = HotkeyActions.OrderBy(action => action != HotkeyAction.Stop).ToArray();
         foreach (var action in actions)
         {
@@ -55,7 +56,7 @@ internal sealed partial class MainForm
 
         bool TryRegister(HotkeyAction action, HotkeyBinding candidate)
         {
-            if (_activeHotkeys.ContainsValue(candidate))
+            if (!attempted.Add((action, candidate)) || _activeHotkeys.ContainsValue(candidate))
             {
                 return false;
             }
@@ -147,8 +148,8 @@ internal sealed partial class MainForm
     {
         var affected = HotkeyActions
             .Where(action => _activeHotkeys.GetValueOrDefault(action) !=
-                (_settings.Hotkeys?.GetValueOrDefault(action) is { IsValid: true } preferred
-                    ? preferred : HotkeyBinding.Default(action)))
+                (_settings.Hotkeys?.TryGetValue(action, out var requested) == true
+                    ? requested : HotkeyBinding.Default(action)))
             .Select(action => $"{HotkeyDialog.ActionName(action)} {KeyLabel(action)}")
             .ToArray();
         if (affected.Length > 0)

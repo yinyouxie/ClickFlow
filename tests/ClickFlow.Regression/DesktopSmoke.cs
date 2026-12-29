@@ -11,7 +11,25 @@ internal static class DesktopSmoke
         Exception? error = null;
         var thread = new Thread(() =>
         {
-            try { Verify(sample, measure); }
+            try
+            {
+                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                Application.EnableVisualStyles();
+                Control.CheckForIllegalCrossThreadCalls = true;
+                // Use the real WinForms message loop. A standalone DoEvents call can
+                // uninstall the UI synchronization context before an async continuation.
+                using var loop = new ApplicationContext();
+                using var start = new System.Windows.Forms.Timer { Interval = 1 };
+                start.Tick += (_, _) =>
+                {
+                    start.Stop();
+                    try { Verify(sample, measure); }
+                    catch (Exception ex) { error = ex; }
+                    finally { loop.ExitThread(); }
+                };
+                start.Start();
+                Application.Run(loop);
+            }
             catch (Exception ex) { error = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -26,8 +44,6 @@ internal static class DesktopSmoke
         try
         {
             Environment.SetEnvironmentVariable("CLICKFLOW_DATA_DIR", root.FullName);
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-            Application.EnableVisualStyles();
             using var form = new MainForm { ShowInTaskbar = false, Opacity = 0 };
             var template = MacroStore.Load(sample);
             var entries = Enumerable.Range(1, 100).Select(index =>
@@ -111,6 +127,7 @@ internal static class DesktopSmoke
                 "Section backgrounds and active tab text must update together in a light theme.");
             nav.SelectedIndex = 1;
             VerifyAutoLayout(form);
+            VerifyShortcutConflict(form);
             var counter = Field<AutoPulseView>(form, "_autoPulse");
             Field<NumberStepper>(form, "_autoCount").Value = 17;
             Field<NumberStepper>(form, "_autoInterval").Value = 310;
@@ -166,6 +183,32 @@ internal static class DesktopSmoke
         }
     }
 
+    private static void VerifyShortcutConflict(MainForm form)
+    {
+        var active = Field<Dictionary<HotkeyAction, HotkeyBinding>>(form, "_activeHotkeys");
+        var saved = new Dictionary<HotkeyAction, HotkeyBinding>(active);
+        var start = Field<FlatButton>(form, "_autoStartButton");
+        try
+        {
+            active.Remove(HotkeyAction.AutoClick);
+            active.Remove(HotkeyAction.Stop);
+            Call(form, "UpdateHotkeyLabels");
+            Call(form, "UpdateUiEnabled");
+            Require(!start.Enabled && !string.IsNullOrEmpty(start.AccessibleDescription),
+                "Without a registered stop or toggle shortcut, automatic clicking must stay disabled.");
+            active[HotkeyAction.AutoClick] = HotkeyBinding.Default(HotkeyAction.AutoClick);
+            Call(form, "UpdateHotkeyLabels");
+            Require(start.Enabled && start.AccessibleDescription!.Contains("F4"),
+                "The auto-click toggle is also a valid global stop.");
+        }
+        finally
+        {
+            active.Clear();
+            foreach (var pair in saved) active.Add(pair.Key, pair.Value);
+            Call(form, "UpdateHotkeyLabels");
+        }
+    }
+
     private static void WaitForIdle(MainForm form)
     {
         var clock = Stopwatch.StartNew();
@@ -180,7 +223,8 @@ internal static class DesktopSmoke
     private static void VerifyPreparationStop(MainForm form, RecordingEntry entry)
     {
         // No message pump between starting and cancelling: never run the sample against the desktop.
-        Call(form, "PlayEntryAsync", entry);
+        var play = (Task)form.GetType().GetMethod("PlayEntryAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(form, [entry])!;
         var cancel = Field<CancellationTokenSource>(form, "_cts");
         var stop = Field<FlatButton>(form, "_headerStop");
         var nav = Field<SegmentedControl>(form, "_nav");
@@ -196,6 +240,14 @@ internal static class DesktopSmoke
             Require(cancel.IsCancellationRequested, "Stop must cancel a pending load immediately.");
         }
         finally { cancel.Cancel(); }
+        var timer = Stopwatch.StartNew();
+        while (!play.IsCompleted && timer.ElapsedMilliseconds < 7000)
+        {
+            Application.DoEvents();
+            Thread.Sleep(5);
+        }
+        Require(play.IsCompleted, "Cancellation must complete the entire playback operation.");
+        play.GetAwaiter().GetResult();
         WaitForIdle(form);
         Require(!stop.Visible && nav.Enabled, "The toolbar must return after cancellation.");
     }
@@ -208,7 +260,8 @@ internal static class DesktopSmoke
             "All delay choices must be discoverable.");
         tabs.GetChild(2)!.DoDefaultAction();
         Require(delay.SelectedIndex == 2 && tabs.GetSelected()!.State.HasFlag(AccessibleStates.Selected),
-            "Activating a choice must update its accessible selection.");
+            $"Activating a choice must update its accessible selection. Visible={delay.Visible}, " +
+            $"enabled={delay.Enabled}, selected={delay.SelectedIndex}, page={Field<object>(form, "_mode")}.");
         var moves = Field<ModernCheckBox>(form, "_recordMovesCheck");
         var before = moves.Checked;
         moves.AccessibilityObject.DoDefaultAction();
