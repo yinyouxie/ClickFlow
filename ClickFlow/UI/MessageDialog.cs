@@ -153,7 +153,7 @@ internal sealed class MessageDialog : Form
         Theme.DrawRounded(e.Graphics, icon, 11 * scale, Theme.Alpha(accent, 55));
         Theme.DrawGlyph(
             e.Graphics,
-            _danger ? Glyph.Clear : Glyph.Help,
+            _danger ? Glyph.Warning : Glyph.Help,
             new RectangleF(icon.Left + 10 * scale, icon.Top + 10 * scale, 18 * scale, 18 * scale),
             accent,
             1.7f);

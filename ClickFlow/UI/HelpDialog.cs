@@ -8,94 +8,99 @@ internal sealed class HelpDialog : Form
     public HelpDialog(Func<HotkeyAction, string> keyLabel)
     {
         SuspendLayout();
-        Text = "使用帮助 · 轻录";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        Text = AccessibleName = L.T("使用帮助 · 轻录", "Help · ClickFlow");
         StartPosition = FormStartPosition.CenterParent;
-        MaximizeBox = false;
         MinimizeBox = false;
         ShowInTaskbar = false;
         BackColor = Theme.Bg;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96F, 96F);
-        ClientSize = new Size(900, 860);
-        Padding = new Padding(26, 18, 26, 20);
+        ClientSize = new Size(706, 584);
+        MinimumSize = new Size(422, 320);
+        Padding = new Padding(20, 14, 20, 12);
 
         var title = new Label
         {
-            Text = "使用帮助",
-            Font = Theme.Hero,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Top,
-            Height = 38
+            Text = L.T("使用帮助", "Help"),
+            Font = Theme.Hero, ForeColor = Theme.Text,
+            Dock = DockStyle.Top, Height = 52
         };
-        var subtitle = new Label
-        {
-            Text = "三段式操作：录制 → 调整 → 回放。所有内容只保存在本机。",
-            Font = Theme.Body,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Top,
-            Height = 26
-        };
-
-        var hotkeyCard = BuildHotkeyCard(keyLabel);
-        hotkeyCard.Dock = DockStyle.Top;
-        hotkeyCard.Height = 260;
-
-        var tips = BuildSection(
-            L.T("录制小贴士", "Recording tips"),
-            L.T(
-                "• 倒计时结束后，轻录会自动最小化，把前台让给目标窗口。\n" +
-                "• 拖动鼠标会被记录成一条“拖动/滑动”操作，轨迹和耗时可原样回放。\n" +
-                "• 滚轮、右键、中键、键盘组合键都可以录制。\n" +
-                "• 回放速度支持 0.25× ~ 4×，循环次数最多 999 次。\n" +
-                "• 每次停止录制都会自动进入录制历史。",
-                "• After the countdown, ClickFlow minimizes and returns focus to the target window.\n" +
-                "• Dragging is recorded as a drag/swipe with its path and duration.\n" +
-                "• Wheel, right/middle click and keyboard shortcuts are supported.\n" +
-                "• Playback speed is 0.25×–4×; loops can go up to 999.\n" +
-                "• Every finished recording is added to History."));
-        tips.Dock = DockStyle.Top;
-        tips.Height = 176;
-
-        var limits = BuildSection(
-            L.T("使用边界", "Limits"),
-            L.T(
-                "轻录使用 Windows 标准输入注入，无法操作以管理员权限运行的窗口、UAC 安全桌面、锁屏界面，\n" +
-                "也无法绕过部分游戏或安全软件的反作弊限制。需要操作管理员窗口时，请以管理员身份启动轻录。\n" +
-                "可在设置中自定义快捷键。回放时按 Esc 或点击顶部急停。\n" +
-                "每次录制都会自动进入录制历史；删除记录会同时删除本地文件。",
-                "ClickFlow uses standard Windows input injection. It cannot operate elevated windows, the UAC secure desktop or the lock screen, and some games/security tools block simulated input. Run ClickFlow as administrator when needed.\n" +
-                "Customize shortcuts in Settings. Press Esc or click Stop above during playback.\n" +
-                "Every recording is saved to History; deleting it also deletes the local file."));
-        limits.Dock = DockStyle.Fill;
-
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 54, TabIndex = 1 };
         var close = new FlatButton
         {
-            Text = "知道了",
-            Style = FlatButtonStyle.Tint,
-            AccentColor = Theme.Green,
-            Size = new Size(108, 40),
-            Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-            Location = new Point(ClientSize.Width - 134, ClientSize.Height - 58)
+            Text = L.T("关闭", "Close"), Style = FlatButtonStyle.Solid,
+            AccentColor = Theme.Blue, Width = 98, Dock = DockStyle.Right
         };
         close.Click += (_, _) => Close();
+        footer.Padding = new Padding(0, 14, 0, 0);
+        footer.Controls.Add(new Label
+        {
+            Text = L.T("PgUp / PgDn 翻页   ·   Esc 关闭", "PgUp / PgDn to scroll   ·   Esc to close"),
+            Dock = DockStyle.Fill, Font = Theme.BodySmall, TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Theme.Muted, AutoEllipsis = true
+        });
+        footer.Controls.Add(close);
 
-        var spacer = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = Color.Transparent };
-        var spacer2 = new Panel { Dock = DockStyle.Top, Height = 10, BackColor = Color.Transparent };
-
-        Controls.Add(limits);
-        Controls.Add(spacer2);
-        Controls.Add(tips);
-        Controls.Add(spacer);
-        Controls.Add(hotkeyCard);
-        Controls.Add(subtitle);
+        // Use a native document so the keyboard, selection, screen readers and
+        // text wrapping keep working even on a short display or at large DPI.
+        var card = new RoundedPanel
+        {
+            Dock = DockStyle.Fill, FillColor = Theme.Surface, BorderColor = Theme.BorderSoft,
+            Padding = new Padding(18, 14, 12, 14), TabIndex = 0
+        };
+        var guide = new RichTextBox
+        {
+            AccessibleName = L.T("快捷键与操作说明", "Shortcuts and instructions"),
+            Dock = DockStyle.Fill, BackColor = Theme.Surface, ForeColor = Theme.TextSoft,
+            BorderStyle = BorderStyle.None, ReadOnly = true, DetectUrls = false,
+            Font = Theme.Body, ScrollBars = RichTextBoxScrollBars.Vertical,
+            WordWrap = true, AcceptsTab = false, TabIndex = 0
+        };
+        card.Controls.Add(guide);
+        Controls.Add(card);
         Controls.Add(title);
-        Controls.Add(close);
-        close.BringToFront();
+        Controls.Add(footer);
         ResumeLayout(true);
-        L.Apply(this);
+
+        void Write(string text, Font font, Color color)
+        {
+            guide.SelectionFont = font;
+            guide.SelectionColor = color;
+            guide.SelectedText = text;
+        }
+        void Heading(string text) => Write(text + "\n", Theme.Heading, Theme.Text);
+        void Body(string text) => Write(text + "\n", Theme.Body, Theme.TextSoft);
+        void Shortcut(string key, string action)
+        {
+            Write(key + "    ", Theme.BodyBold, Theme.Blue);
+            Body(action);
+        }
+
+        Heading(L.T("当前全局快捷键", "Active global shortcuts"));
+        Shortcut(keyLabel(HotkeyAction.Stop), L.T("停止录制、回放或连点", "Stop recording, playback or auto click"));
+        Shortcut(keyLabel(HotkeyAction.Record), L.T("开始或停止录制", "Start or stop recording"));
+        Shortcut(keyLabel(HotkeyAction.Play), L.T("回放选中的录制，或停止回放", "Play the selected recording or stop playback"));
+        Shortcut(keyLabel(HotkeyAction.AutoClick), L.T("开始或停止自动连点", "Start or stop auto click"));
+        Shortcut(keyLabel(HotkeyAction.Capture), L.T("立即获取指针坐标", "Pick the current pointer position"));
+        Body(L.T("“—”表示按键不可用。可在设置中更改快捷键。", "A dash means a key is unavailable. Change shortcuts in Settings."));
+
+        Heading(L.T("\n在主窗口中", "\nIn the main window"));
+        Shortcut("Ctrl+Tab", L.T("切换录制与自动连点", "Switch between Macro and Auto click"));
+        Shortcut("Ctrl+F", L.T("搜索录制。按 Esc 清空搜索", "Find a recording. Esc clears the search"));
+        Shortcut("Ctrl+O  /  Ctrl+H", L.T("导入录制 / 打开帮助", "Import a recording / open help"));
+        Shortcut("↑ ↓  /  ← →", L.T("在历史列表中切换录制 / 收起或展开步骤", "Select a history item / collapse or expand its steps"));
+        Shortcut("Delete", L.T("确认后删除该录制及本地文件", "Confirm deletion of the recording and its local file"));
+
+        Heading(L.T("\n开始之前", "\nBefore starting"));
+        Body(L.T("录制会保存鼠标和键盘操作。请避开密码和隐私内容。回放前核对目标窗口与坐标，仅使用可信文件。",
+            "Recordings store mouse and keyboard actions. Avoid passwords and private information. Check the target and coordinates, and play only files you trust."));
+        Body(L.T("回放时按 Esc 急停。未拖动时也可以单击顶部悬浮条的停止区。请勿用于管理员窗口、UAC 或锁屏界面。",
+            "Press Esc to stop playback. Outside a drag, you can also click Stop in the top bar. Avoid elevated windows, UAC prompts and the lock screen."));
+        Body(L.T("连点次数为 0 时会持续运行。单击取点按钮后有 3 秒时间移动指针，请先核对显示的坐标。",
+            "A click count of 0 runs until stopped. The pick button gives you 3 seconds to move the pointer. Check the displayed coordinates first."));
+        guide.Select(0, 0);
+        guide.ScrollToCaret();
+        ActiveControl = guide;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -104,118 +109,10 @@ internal sealed class HelpDialog : Form
         WindowEffects.ApplyDarkChrome(this);
     }
 
-
-
-    private static RoundedPanel BuildHotkeyCard(Func<HotkeyAction, string> keyLabel)
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        var card = new RoundedPanel
-        {
-            Radius = 14,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft,
-            Padding = new Padding(16, 12, 16, 12)
-        };
-
-        var table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 2,
-            RowCount = 7
-        };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (var i = 0; i < 7; i++)
-        {
-            table.RowStyles.Add(new RowStyle(SizeType.Percent, 14.28f));
-        }
-
-        var heading = new Label
-        {
-            Text = "全局快捷键",
-            Font = Theme.LabelBold,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill
-        };
-        table.Controls.Add(heading, 0, 0);
-        table.SetColumnSpan(heading, 2);
-
-        AddHotkeyRow(table, 1, keyLabel(HotkeyAction.Record), "开始 / 停止录制");
-        AddHotkeyRow(table, 2, keyLabel(HotkeyAction.Play), "开始 / 停止回放");
-        AddHotkeyRow(table, 3, keyLabel(HotkeyAction.Stop), "紧急停止（录制、回放、连点全部停止）");
-        AddHotkeyRow(table, 4, keyLabel(HotkeyAction.AutoClick), "开始 / 停止自动连点");
-        AddHotkeyRow(table, 5, keyLabel(HotkeyAction.Capture), "捕获当前鼠标坐标");
-        AddHotkeyRow(table, 6, "Ctrl+H", "打开使用帮助");
-
-        card.Controls.Add(table);
-        return card;
-    }
-
-    private static void AddHotkeyRow(TableLayoutPanel table, int row, string key, string description)
-    {
-        var chip = new Label
-        {
-            Text = key,
-            Font = Theme.Mono,
-            ForeColor = Theme.AccentSoft,
-            BackColor = Theme.SurfaceRaised,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 12, 4)
-        };
-        var text = new Label
-        {
-            Text = description,
-            Font = Theme.Body,
-            ForeColor = Theme.TextSoft,
-            BackColor = Color.Transparent,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Dock = DockStyle.Fill,
-            Margin = new Padding(0, 4, 0, 4)
-        };
-        table.Controls.Add(chip, 0, row);
-        table.Controls.Add(text, 1, row);
-    }
-
-    private static RoundedPanel BuildSection(string heading, string content)
-    {
-        var card = new RoundedPanel
-        {
-            Radius = 14,
-            FillColor = Theme.Surface,
-            BorderColor = Theme.BorderSoft,
-            Padding = new Padding(16, 12, 16, 12)
-        };
-        var table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.Transparent,
-            ColumnCount = 1,
-            RowCount = 2
-        };
-        table.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var title = new Label
-        {
-            Text = heading,
-            Font = Theme.LabelBold,
-            ForeColor = Theme.Text,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill
-        };
-        var body = new Label
-        {
-            Text = content,
-            Font = Theme.BodySmall,
-            ForeColor = Theme.Muted,
-            BackColor = Color.Transparent,
-            Dock = DockStyle.Fill
-        };
-        table.Controls.Add(title, 0, 0);
-        table.Controls.Add(body, 0, 1);
-        card.Controls.Add(table);
-        return card;
+        if (keyData != Keys.Escape) return base.ProcessCmdKey(ref msg, keyData);
+        Close();
+        return true;
     }
 }

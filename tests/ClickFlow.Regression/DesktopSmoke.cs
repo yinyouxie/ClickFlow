@@ -173,6 +173,18 @@ internal static class DesktopSmoke
                 keys.DrawToBitmap(keysImage, keys.ClientRectangle);
                 VerifyButtons(keys);
                 VerifyThemePicker(language);
+                using var help = new HelpDialog(action => action == HotkeyAction.Stop ? "Ctrl+F3" : "—");
+                help.Show();
+                help.Size = help.MinimumSize;
+                Application.DoEvents();
+                var guide = Descendants(help).OfType<RichTextBox>().Single();
+                var close = Descendants(help).OfType<FlatButton>().Single();
+                Require(guide.ReadOnly && guide.WordWrap && guide.Text.Contains("Ctrl+F3") &&
+                        guide.Text.Contains("Ctrl+Tab") && guide.Text.Contains(language == "en-US" ? "passwords" : "密码") &&
+                        help.ClientRectangle.Contains(help.RectangleToClient(close.RectangleToScreen(close.ClientRectangle))) &&
+                        guide.RectangleToScreen(guide.ClientRectangle).Bottom <= close.PointToScreen(Point.Empty).Y,
+                    "Help must show effective shortcuts and leave its Close button accessible at small sizes.");
+                help.Close();
             }
             var timing = measure ? $", page switch P95 {switches[94]:F2} ms" : "";
             Console.WriteLine($"Desktop smoke: 100 recordings, search and paging, Chinese/English layouts, 22 palette swatches, DPI {form.DeviceDpi}{timing}.");

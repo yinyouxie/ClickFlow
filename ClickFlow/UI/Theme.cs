@@ -19,6 +19,7 @@ internal enum Glyph
     Drag,
     Scroll,
     Help,
+    Warning,
     Crosshair,
     Check,
     Close,
@@ -703,15 +704,19 @@ internal static class Theme
                 g.FillEllipse(brush, cx - 1.6f, cy - 1.6f, 3.2f, 3.2f);
                 break;
             }
-            case Glyph.Help:
-            {
-                var d = s * 0.62f;
-                g.DrawEllipse(pen, cx - d / 2f, cy - d / 2f, d, d);
-                using var font = new Font("Microsoft YaHei UI", Math.Max(7f, s * 0.32f), FontStyle.Bold, GraphicsUnit.Pixel);
-                using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                g.DrawString("?", font, brush, new RectangleF(cx - d / 2f, cy - d / 2f, d, d), fmt);
+            case Glyph.Warning:
+                g.DrawPolygon(pen, new PointF[] {
+                    new(cx, cy - s * .43f), new(cx - s * .45f, cy + s * .37f),
+                    new(cx + s * .45f, cy + s * .37f) });
+                g.DrawLine(pen, cx, cy - s * .12f, cx, cy + s * .05f);
+                g.FillEllipse(brush, cx - stroke / 2, cy + s * .2f - stroke / 2, stroke, stroke);
                 break;
-            }
+            case Glyph.Help:
+                g.DrawEllipse(pen, cx - s * .38f, cy - s * .38f, s * .76f, s * .76f);
+                g.DrawBezier(pen, cx - s * .10f, cy - s * .10f,
+                    cx - s * .06f, cy - s * .27f, cx + s * .24f, cy - s * .13f, cx, cy + s * .03f);
+                g.FillEllipse(brush, cx - stroke / 2, cy + s * .17f - stroke / 2, stroke, stroke);
+                break;
             case Glyph.Check:
                 g.DrawLine(pen, r.Left + s * 0.22f, cy, r.Left + s * 0.44f, cy + s * 0.20f);
                 g.DrawLine(pen, r.Left + s * 0.44f, cy + s * 0.20f, r.Right - s * 0.18f, cy - s * 0.22f);
