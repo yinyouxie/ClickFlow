@@ -4,6 +4,12 @@ using System.IO.Compression;
 using System.Text.Json;
 using ClickFlow.Core;
 
+if (args is ["--input-target"])
+{
+    InputTarget.Run();
+    return;
+}
+
 if (args is ["--ui-smoke" or "--ui-layout", var uiSample])
 {
     try { DesktopSmoke.Run(Path.GetFullPath(uiSample), args[0] == "--ui-smoke"); }

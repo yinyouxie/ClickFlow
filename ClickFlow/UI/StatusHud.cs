@@ -76,7 +76,7 @@ internal sealed class StatusHud : Form
             Show();
         }
 
-        TopMost = true;
+        // TopMost is set once before handle creation. Resetting it on progress updates can take focus.
         Invalidate();
     }
 
