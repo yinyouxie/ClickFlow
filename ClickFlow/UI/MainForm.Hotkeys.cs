@@ -119,9 +119,10 @@ internal sealed partial class MainForm
         _recorder.ReservedHotkeys = _activeHotkeys.Values.ToArray();
         try
         {
-            Directory.CreateDirectory(LocalMemory.DataDirectory);
-            File.WriteAllLines(Path.Combine(LocalMemory.DataDirectory, "hotkeys.log"),
-                HotkeyActions.Select(action => $"{action}: {KeyLabel(action)}").Concat(diagnostics));
+            var lines = HotkeyActions.Select(action => $"{action}: {KeyLabel(action)}").Concat(diagnostics);
+            var contents = string.Join(Environment.NewLine, lines) + Environment.NewLine;
+            LocalMemory.WriteIfChanged(Path.Combine(LocalMemory.DataDirectory, "hotkeys.log"),
+                System.Text.Encoding.UTF8.GetBytes(contents));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

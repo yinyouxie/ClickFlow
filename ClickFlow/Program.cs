@@ -119,29 +119,15 @@ internal static class CrashReporter
 {
     public static void Report(Exception ex)
     {
+        var logged = LocalErrorLog.TryWrite(ex);
         try
         {
-            var dir = LocalMemory.DataDirectory;
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(
-                Path.Combine(dir, "error.log"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\r\n\r\n");
-        }
-        catch
-        {
-            // Logging must never mask the original problem.
-        }
-
-        try
-        {
+            var notice = logged
+                ? L.T("错误日志已写入本地 ClickFlow 目录。", "An error log was saved to the local ClickFlow folder.")
+                : L.T("无法写入本地错误日志。", "The local error log could not be written.");
             MessageBox.Show(
-                L.T(
-                    "轻录遇到了一个意外问题，本次操作已停止。\n\n" +
-                    ex.Message +
-                    "\n\n错误日志已写入本地 ClickFlow 目录。",
-                    "ClickFlow hit an unexpected error and stopped the action.\n\n" +
-                    ex.Message +
-                    "\n\nAn error log was written to the local ClickFlow folder."),
+                L.T("轻录遇到了一个意外问题。", "ClickFlow encountered an unexpected error.") +
+                    $"\n\n{ex.Message}\n\n{notice}",
                 L.T("轻录 ClickFlow", "ClickFlow"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);

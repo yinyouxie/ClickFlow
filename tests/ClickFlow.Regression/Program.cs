@@ -135,6 +135,7 @@ try
     CheckEditing(root.FullName, nestedMacro);
     CheckWindowPlayback();
     CheckPreferences(settings);
+    CheckProfileWrites(profile);
     CheckUpdatePackage(root.FullName);
     CheckTimeline(originalFile);
     InputSafety.Check();
@@ -338,6 +339,46 @@ static void CheckPreferences(AppSettings settings)
     Require(reloaded.AutoDoubleClick && reloaded.Hotkeys[HotkeyAction.Stop] == key &&
         reloaded.AutoPresets is [{ Options: { DoubleClick: true, ClickCount: 3, X: -50, IntervalMs: 650 } }],
         "Shortcuts, active click type and named presets must survive a settings round trip.");
+}
+
+static void CheckProfileWrites(string profile)
+{
+    var path = Path.Combine(profile, "settings.json");
+    File.WriteAllText(path, """
+        {"PlaybackSpeed":123,"StartDelaySeconds":2147483647,"LoopCount":0,"AutoButton":100,
+         "AutoCount":-1,"AutoIntervalMs":0,"AutoJitterPx":-1,"UiScale":9,
+         "Hotkeys":null,"AutoPresets":null,"ExtensionExample":{"Value":42}}
+        """);
+    var normalized = LocalMemory.LoadSettings();
+    Require(normalized is { PlaybackSpeed: 4, StartDelaySeconds: 3, LoopCount: 1, AutoButton: MouseButtonKind.Left,
+        AutoCount: 1, AutoIntervalMs: 10, AutoJitterPx: 0, UiScale: 1.1, Hotkeys.Count: 0, AutoPresets.Count: 0 },
+        "Invalid values must not trigger an infinite click plan or a different speed from the UI.");
+    LocalMemory.SaveSettings(normalized);
+    using (var json = JsonDocument.Parse(File.ReadAllBytes(path)))
+    {
+        Require(json.RootElement.GetProperty("ExtensionExample").GetProperty("Value").GetInt32() == 42,
+            "Saving a profile must preserve unrelated settings.");
+    }
+    File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+    var stamp = File.GetLastWriteTimeUtc(path);
+    LocalMemory.SaveSettings(LocalMemory.LoadSettings());
+    Require(File.GetLastWriteTimeUtc(path) == stamp, "Unchanged settings must avoid replacing the file.");
+
+    File.WriteAllText(path, "{bad");
+    var recovered = LocalMemory.LoadSettings();
+    LocalMemory.SaveSettings(recovered);
+    Require(File.ReadAllText(Path.Combine(profile, "settings.invalid.json")) == "{bad" &&
+        LocalMemory.LoadSettings().PlaybackSpeed == 1, "Keep the previous malformed settings for recovery.");
+
+    var log = Path.Combine(profile, "error.log");
+    File.WriteAllBytes(log, new byte[LocalErrorLog.MaxBytes]);
+    Require(LocalErrorLog.TryWrite(new IOException("Sample fault")) &&
+        File.ReadAllText(log).Contains("Sample fault") && new FileInfo(log).Length < 4096 &&
+        new FileInfo(Path.Combine(profile, "error.previous.log")).Length == LocalErrorLog.MaxBytes,
+        "Rotate large logs without hiding the new error.");
+    using (File.Open(log, FileMode.Open, FileAccess.Read, FileShare.Read))
+        Require(!LocalErrorLog.TryWrite(new IOException("Locked")), "A failed log write must not report success.");
+    Console.WriteLine("Profile: override, compatibility, unchanged write, invalid JSON backup and log rotation passed.");
 }
 
 static void CheckUpdatePackage(string root)

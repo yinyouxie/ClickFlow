@@ -32,6 +32,11 @@ public sealed class AppSettings
     public bool AutoDoubleClick { get; set; }
     public List<AutoClickPreset> AutoPresets { get; set; } = [];
     public Dictionary<HotkeyAction, HotkeyBinding> Hotkeys { get; set; } = [];
+
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? AdditionalSettings { get; set; }
+
+    internal bool PreserveInvalidSettings { get; set; }
 }
 
 internal static class LocalMemory
@@ -57,7 +62,12 @@ internal static class LocalMemory
         {
             return File.Exists(SettingsPath) ? ReadSettings(SettingsPath) : new AppSettings();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException)
+        {
+            // Keep the original bytes for recovery before the next successful save.
+            return new AppSettings { PreserveInvalidSettings = true };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return new AppSettings();
         }
@@ -65,7 +75,13 @@ internal static class LocalMemory
 
     public static void SaveSettings(AppSettings settings)
     {
-        WriteAtomically(SettingsPath, file => JsonSerializer.Serialize(file, settings, SettingsOptions));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(settings, SettingsOptions);
+        if (settings.PreserveInvalidSettings && File.Exists(SettingsPath))
+        {
+            File.Copy(SettingsPath, Path.Combine(DataDirectory, "settings.invalid.json"), overwrite: true);
+        }
+        WriteIfChanged(SettingsPath, bytes);
+        settings.PreserveInvalidSettings = false;
     }
 
     public static string? RestoreAdjacentData()
@@ -133,6 +149,22 @@ internal static class LocalMemory
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
+    internal static void WriteIfChanged(string path, byte[] bytes)
+    {
+        // Settings and diagnostics are small. Avoid a synced temp file + rename on every startup/exit.
+        if (bytes.Length <= 64 * 1024 && File.Exists(path))
+        {
+            using var current = File.OpenRead(path);
+            if (current.Length == bytes.Length)
+            {
+                var previous = new byte[bytes.Length];
+                current.ReadExactly(previous);
+                if (previous.AsSpan().SequenceEqual(bytes)) return;
+            }
+        }
+        WriteAtomically(path, file => file.Write(bytes));
+    }
+
     internal static void WriteAtomically(string path, Action<FileStream> write, bool overwrite = true)
     {
         path = Path.GetFullPath(path);
@@ -164,8 +196,21 @@ internal static class LocalMemory
     private static AppSettings ReadSettings(string path)
     {
         using var file = File.OpenRead(path);
-        return JsonSerializer.Deserialize<AppSettings>(file, SettingsOptions)
+        var settings = JsonSerializer.Deserialize<AppSettings>(file, SettingsOptions)
             ?? throw new JsonException("Empty ClickFlow settings.");
+        // Keep the displayed values and execution plan identical, including older hand-edited profiles.
+        settings.PlaybackSpeed = Math.Round(Math.Clamp(settings.PlaybackSpeed, 0.25, 4), 2);
+        settings.LoopCount = Math.Clamp(settings.LoopCount, 1, 999);
+        if (settings.StartDelaySeconds is not (0 or 3 or 5)) settings.StartDelaySeconds = 3;
+        settings.UiScale = Math.Clamp(settings.UiScale, 0.9, 1.1);
+        if (settings.AutoButton is < MouseButtonKind.Left or > MouseButtonKind.Middle)
+            settings.AutoButton = MouseButtonKind.Left;
+        settings.AutoIntervalMs = Math.Clamp(settings.AutoIntervalMs, 10, 60_000);
+        settings.AutoCount = settings.AutoCount < 0 ? 1 : Math.Min(settings.AutoCount, 999_999);
+        settings.AutoJitterPx = Math.Clamp(settings.AutoJitterPx, 0, 50);
+        settings.AutoPresets ??= [];
+        settings.Hotkeys ??= [];
+        return settings;
     }
 
     internal static string ResolveDataDirectory(string executableDirectory, string localAppData, string? dataOverride)

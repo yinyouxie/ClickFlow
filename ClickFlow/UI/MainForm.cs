@@ -1,4 +1,3 @@
-using System.Text;
 using ClickFlow.Core;
 using ClickFlow.UI.Controls;
 
@@ -812,21 +811,7 @@ internal sealed partial class MainForm : Form
 
     private void HandleError(Exception ex)
     {
-        var message = ex.Message;
-        try
-        {
-            var dir = LocalMemory.DataDirectory;
-            Directory.CreateDirectory(dir);
-            File.AppendAllText(
-                Path.Combine(dir, "error.log"),
-                $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\r\n\r\n",
-                Encoding.UTF8);
-        }
-        catch
-        {
-            // Logging must never mask the original error.
-        }
-
+        var logged = LocalErrorLog.TryWrite(ex);
         RestoreAfterRun();
         if (_closing)
         {
@@ -836,11 +821,11 @@ internal sealed partial class MainForm : Form
         MessageDialog.Show(
             this,
             L.T("操作没有完成", "Action did not finish"),
-            L.T(
-                message + "\n\n如果目标窗口以管理员权限运行，请以管理员身份启动轻录。",
-                message + "\n\nIf the target runs as administrator, start ClickFlow as administrator."),
+            ex.Message,
             L.T("知道了", "OK"),
             danger: true);
-        ShowToast(L.T("操作失败，详情已写入本地错误日志", "Action failed; details were written to the error log"), 5);
+        ShowToast(logged
+            ? L.T("操作失败，详情已写入本地错误日志", "Action failed. Details were saved to the local error log.")
+            : L.T("操作失败，无法写入本地错误日志", "Action failed. The local error log could not be written."), 5);
     }
 }
