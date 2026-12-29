@@ -20,6 +20,9 @@ internal sealed class CountdownOverlay : Form
     {
         _totalMs = seconds * 1000;
         _caption = caption;
+        AccessibleRole = AccessibleRole.Alert;
+        AccessibleName = caption;
+        AccessibleDescription = L.T("按 Esc 取消", "Press Esc to cancel");
         _accent = accent;
 
         SuspendLayout();
@@ -144,28 +147,30 @@ internal sealed class CountdownOverlay : Form
     {
         base.OnPaint(e);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new RectangleF(1, 1, Width - 2, Height - 2);
+        var scale = DeviceDpi / 96f;
+        int D(int value) => LogicalToDeviceUnits(value);
+        var rect = new RectangleF(scale, scale, Width - 2 * scale, Height - 2 * scale);
         using var fill = new SolidBrush(Theme.SurfaceRaised);
         e.Graphics.FillEllipse(fill, rect);
-        using var border = new Pen(Theme.Alpha(_accent, 90), 1.4f);
+        using var border = new Pen(Theme.Alpha(_accent, 90), 1.4f * scale);
         e.Graphics.DrawEllipse(border, rect);
 
         var progress = 1f - Math.Clamp(_clock.ElapsedMilliseconds / (float)_totalMs, 0f, 1f);
-        using var track = new Pen(Theme.Alpha(_accent, 22), 6f);
-        e.Graphics.DrawArc(track, 13, 13, Width - 26, Height - 26, -90, 359.5f);
-        using var arc = new Pen(_accent, 6f)
+        using var track = new Pen(Theme.Alpha(_accent, 22), 6f * scale);
+        e.Graphics.DrawArc(track, D(13), D(13), Width - D(26), Height - D(26), -90, 359.5f);
+        using var arc = new Pen(_accent, 6f * scale)
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round
         };
-        e.Graphics.DrawArc(arc, 13, 13, Width - 26, Height - 26, -90, 360f * progress);
+        e.Graphics.DrawArc(arc, D(13), D(13), Width - D(26), Height - D(26), -90, 360f * progress);
 
         var secondsLeft = Math.Max(1, (int)Math.Ceiling((_totalMs - _clock.ElapsedMilliseconds) / 1000.0));
         TextRenderer.DrawText(
             e.Graphics,
             secondsLeft.ToString(),
             _numberFont,
-            new Rectangle(0, 52, Width, 92),
+            new Rectangle(0, D(52), Width, D(92)),
             Theme.Text,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
@@ -174,7 +179,7 @@ internal sealed class CountdownOverlay : Form
             e.Graphics,
             _caption,
             Theme.Label,
-            new Rectangle(0, 142, Width, 26),
+            new Rectangle(0, D(142), Width, D(26)),
             Theme.TextSoft,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
@@ -183,8 +188,8 @@ internal sealed class CountdownOverlay : Form
             e.Graphics,
             L.T("按 Esc 取消", "Press Esc to cancel"),
             Theme.BodySmall,
-            new Rectangle(0, 170, Width, 22),
-            Theme.MutedDim,
+            new Rectangle(0, D(170), Width, D(22)),
+            Theme.Muted,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
             TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
     }

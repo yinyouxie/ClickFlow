@@ -10,6 +10,7 @@ internal sealed partial class MainForm
     private int _historyPage;
     private int _historyPages = 1;
     private bool _resettingSearch;
+    private string _historyBytes = "";
     internal event Action? HistoryLoaded;
 
     private async Task LoadInitialHistoryAsync()
@@ -63,6 +64,15 @@ internal sealed partial class MainForm
             _resettingSearch = false;
         }
         RenderHistory(selectFile ?? _settings.LastRecordingFile, reveal: true);
+    }
+
+    private void UpdateHistorySizeLabel()
+    {
+        var full = _historyBytes.Length == 0 ? L.T("本地保存", "Saved locally")
+            : L.T($"{_historyBytes} · 本地保存", $"{_historyBytes} · saved locally");
+        _historySize.AccessibleName = full;
+        _historySize.Text = TextRenderer.MeasureText(full, _historySize.Font).Width <= _historySize.ClientSize.Width
+            ? full : _historyBytes;
     }
 
     private static bool MatchesHistory(RecordingEntry entry, string query) =>
@@ -145,12 +155,10 @@ internal sealed partial class MainForm
             _historyFlow.ResumeLayout(true);
         }
 
-        var bytes = FormatBytes(matches.Sum(entry => entry.FileSize));
+        _historyBytes = matches.Count == 0 ? "" : FormatBytes(matches.Sum(entry => entry.FileSize));
         var count = matches.Count == _historyEntries.Count ? matches.Count.ToString() : $"{matches.Count}/{_historyEntries.Count}";
         _historyCount.Text = L.T($"{count} 条", $"{count} items");
-        _historySize.Text = matches.Count == 0
-            ? L.T("本地保存", "Saved locally")
-            : L.T($"{bytes} · 本地保存", $"{bytes} · saved locally");
+        UpdateHistorySizeLabel();
         UpdateHistoryEmptyText();
         _historyEmpty.Visible = entries.Length == 0;
         _historyFlow.Visible = entries.Length > 0;

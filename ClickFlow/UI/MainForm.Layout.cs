@@ -484,10 +484,11 @@ internal sealed partial class MainForm
         _autoJitter = new NumberStepper { Max = 50, Suffix = "px" };
 
         AddField(table, 1, "鼠标键", _autoButtonSeg);
-        AddField(table, 2, L.T("点击方式", "Click type"), _autoClickType);
+        AddField(table, 2, L.T("点击方式", "Type"), _autoClickType);
         AddField(table, 3, "点击间隔", _autoInterval);
         AddField(table, 4, "点击次数", _autoCount);
-        AddField(table, 5, "随机偏移", _autoJitter);
+        AddField(table, 5, L.T("随机偏移", "Jitter"), _autoJitter);
+        _autoJitter.AccessibleDescription = L.T("每次点击时的随机偏移范围，单位为像素。", "Maximum random offset per click, in pixels.");
         card.Controls.Add(table);
         card.UseSurface();
         return card;
@@ -519,6 +520,7 @@ internal sealed partial class MainForm
         _historyCount = UiLabel("0 条", Theme.BodySmall, Theme.Blue, autoWidth: true);
         _historyCount.Margin = new Padding(0, 0, 10, 0);
         _historySize = UiLabel("本地保存", Theme.BodySmall, Theme.Muted);
+        _historySize.SizeChanged += (_, _) => UpdateHistorySizeLabel();
         summary.Controls.Add(_historyCount, 0, 0);
         summary.Controls.Add(_historySize, 1, 0);
 

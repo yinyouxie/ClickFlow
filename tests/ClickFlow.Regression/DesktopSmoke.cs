@@ -348,6 +348,13 @@ internal static class DesktopSmoke
             Application.DoEvents();
             var install = Field<FlatButton>(settings, "_installUpdateButton");
             viewport.ScrollControlIntoView(install);
+            foreach (var button in Descendants(viewport).OfType<FlatButton>().Where(control => control.Visible))
+            {
+                var width = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                Require(width + 2 * button.LogicalToDeviceUnits(9) <= button.Width,
+                    $"Settings text cut off: {button.Text}, text {width}, control {button.Width}.");
+            }
             Require(install.Visible && install.Parent!.ClientRectangle.Contains(install.Bounds) &&
                 !viewport.HorizontalScroll.Visible, "Data and updates must fit at the minimum width.");
             sections.SelectedIndex = 0;
@@ -405,6 +412,27 @@ internal static class DesktopSmoke
                 history.Controls.Cast<Control>().All(card => card.Right <= history.ClientSize.Width),
             "History must fit horizontally with and without a vertical scroll bar.");
         VerifySidebar(Field<RecordCard>(form, "_recordCard"));
+        VerifySegmentLabels(Field<SegmentedControl>(form, "_delaySeg"));
+    }
+
+    private static IEnumerable<Control> Descendants(Control parent)
+    {
+        foreach (Control control in parent.Controls)
+        {
+            yield return control;
+            foreach (var child in Descendants(control)) yield return child;
+        }
+    }
+
+    private static void VerifySegmentLabels(SegmentedControl choices)
+    {
+        var width = (choices.ClientSize.Width - 2 * choices.LogicalToDeviceUnits(3)) / choices.Items.Length;
+        foreach (var label in choices.Items)
+        {
+            var textWidth = TextRenderer.MeasureText(label, choices.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            Require(textWidth <= width, $"Segment label cut off: {label}, text {textWidth}, cell {width}.");
+        }
     }
 
     private static void VerifyAutoLayout(MainForm form)
@@ -416,6 +444,8 @@ internal static class DesktopSmoke
                 start.Parent!.ClientRectangle.Contains(start.Bounds),
             "Coordinate fields and the start button must fit after resizing or switching themes.");
         VerifySidebar(Field<SegmentedControl>(form, "_autoPositionSeg"));
+        foreach (var name in new[] { "_autoButtonSeg", "_autoClickType", "_autoPositionSeg", "_nav" })
+            VerifySegmentLabels(Field<SegmentedControl>(form, name));
     }
 
     private static void VerifySidebar(Control control)

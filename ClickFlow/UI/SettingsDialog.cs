@@ -275,7 +275,7 @@ internal sealed class SettingsDialog : Form
         Location = new Point(
             Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width)),
             Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height)));
-        ActiveControl = null;
+        ActiveControl = _sections;
         _content.AutoScrollPosition = Point.Empty;
         UpdateBackdrop();
     }
@@ -602,7 +602,7 @@ internal sealed class SettingsDialog : Form
 
         var open = new FlatButton
         {
-            Text = L.T("打开记忆目录", "Open memory folder"),
+            Text = L.T("打开记忆目录", "Open folder"),
             Style = FlatButtonStyle.Outline, Icon = Glyph.Open,
             Size = new Size(184, 36),
             Location = new Point(18, 118)
@@ -612,7 +612,7 @@ internal sealed class SettingsDialog : Form
 
         var restore = new FlatButton
         {
-            Text = L.T("恢复旧版录制", "Recover old recordings"),
+            Text = L.T("恢复旧版录制", "Recover recordings"),
             Style = FlatButtonStyle.Outline, Icon = Glyph.History,
             Size = new Size(234, 36),
             Location = new Point(206, 118)
@@ -676,7 +676,7 @@ internal sealed class SettingsDialog : Form
 
         checkButton = new FlatButton
         {
-            Text = "检查更新",
+            Text = L.T("检查更新", "Check now"),
             Style = FlatButtonStyle.Tint,
             AccentColor = Theme.Blue,
             Font = Theme.Body, Size = new Size(134, 36),
@@ -686,7 +686,7 @@ internal sealed class SettingsDialog : Form
 
         releaseButton = new FlatButton
         {
-            Text = "打开发布页",
+            Text = L.T("打开发布页", "Releases"),
             Style = FlatButtonStyle.Ghost,
             Font = Theme.Body, Size = new Size(114, 36),
             Location = new Point(156, 142)
