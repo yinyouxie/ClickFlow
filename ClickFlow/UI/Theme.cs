@@ -479,7 +479,11 @@ internal static class Theme
         Color color,
         float width = 1f)
     {
-        using var path = Rounded(RectangleF.Inflate(bounds, -width / 2f, -width / 2f), radius);
+        // Default GDI+ pixel centres sit on integer coordinates. The right and
+        // bottom edges of ClientRectangle are exclusive, including at 1 px.
+        var strokeBounds = RectangleF.Inflate(bounds, -width / 2f, -width / 2f);
+        strokeBounds.Offset(-0.5f, -0.5f);
+        using var path = Rounded(strokeBounds, radius);
         using var pen = new Pen(color, width);
         g.DrawPath(pen, path);
     }

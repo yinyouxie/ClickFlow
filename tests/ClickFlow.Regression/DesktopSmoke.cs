@@ -293,6 +293,17 @@ internal static class DesktopSmoke
 
     private static void VerifyContrast()
     {
+        using var canvas = new Bitmap(80, 40);
+        using (var graphics = Graphics.FromImage(canvas))
+        {
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            graphics.Clear(Color.White);
+            Theme.DrawRounded(graphics, new Rectangle(0, 0, 80, 40), 8, Color.Black);
+        }
+        Require(canvas.GetPixel(0, 20).R < 192 && canvas.GetPixel(79, 20).R < 192 &&
+                canvas.GetPixel(40, 0).R < 192 && canvas.GetPixel(40, 39).R < 192,
+            "One-pixel outlines must be visible on all four sides of a control.");
+
         var current = Theme.CurrentPalette;
         try
         {
