@@ -113,7 +113,7 @@ internal sealed partial class MainForm
         _settings.AutoIntervalMs = applied.IntervalMs;
         _settings.AutoCount = applied.ClickCount;
         _settings.AutoJitterPx = applied.JitterPx;
-        if (_settings.AutoDoubleClick != applied.DoubleClick) _autoClicker.ResetCount();
+        _autoClicker.ResetCount();
         _settings.AutoDoubleClick = applied.DoubleClick;
         _suppressUi = true;
         ApplyAutoSettings();

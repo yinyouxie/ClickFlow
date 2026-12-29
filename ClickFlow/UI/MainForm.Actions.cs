@@ -88,16 +88,15 @@ internal sealed partial class MainForm
             }
 
             _settings.AutoUseCurrentPosition = _autoPositionSeg.SelectedIndex == 0;
-            ScheduleSettingsSave();
+            AutoSettingChanged();
             UpdateCoordinateControls();
-            RefreshShell();
         };
         _autoButtonSeg.SelectedIndexChanged += (_, _) =>
         {
             if (!_suppressUi)
             {
                 _settings.AutoButton = (MouseButtonKind)Math.Clamp(_autoButtonSeg.SelectedIndex, 0, 2);
-                ScheduleSettingsSave();
+                AutoSettingChanged();
             }
         };
         _autoX.ValueChanged += (_, _) => AutoSettingChanged();
@@ -107,11 +106,10 @@ internal sealed partial class MainForm
         _autoJitter.ValueChanged += (_, _) => AutoSettingChanged();
         _autoClickType.SelectedIndexChanged += (_, _) =>
         {
-            if (!_suppressUi) _autoClicker.ResetCount();
             AutoSettingChanged();
         };
         _autoPresetsButton.Click += (_, _) => ManageAutoPresets();
-        _captureButton.Click += (_, _) => CaptureCursorPosition(switchToAuto: false);
+        _captureButton.Click += (_, _) => RunSafe(PickPositionAsync);
         _autoStartButton.Click += (_, _) => RunSafe(ToggleAutoAsync);
         _autoStopButton.Click += (_, _) => StopEverything();
 
@@ -154,7 +152,7 @@ internal sealed partial class MainForm
         _toolTip.SetToolTip(_recordCard, L.T($"开始或停止录制 ({RecordKeyLabel})", $"Start or stop recording ({RecordKeyLabel})"));
         _toolTip.SetToolTip(_playButton, L.T($"回放选中的录制 ({PlayKeyLabel})", $"Replay the selected recording ({PlayKeyLabel})"));
         _toolTip.SetToolTip(_stopButton, L.T($"立即停止录制、回放或连点 ({StopKeyLabel})", $"Stop recording, playback or auto click ({StopKeyLabel})"));
-        _toolTip.SetToolTip(_captureButton, L.T($"读取当前鼠标坐标；也可以在任意窗口按 {CaptureKeyLabel}", $"Read the cursor position; {CaptureKeyLabel} works anywhere"));
+        _toolTip.SetToolTip(_captureButton, L.T($"3 秒后取坐标，也可以按 {CaptureKeyLabel} 立即拾取", $"Pick after 3 seconds or press {CaptureKeyLabel} now"));
 
         UpdateFooter();
     }
@@ -172,6 +170,8 @@ internal sealed partial class MainForm
         _settings.AutoCount = _autoCount.Value;
         _settings.AutoJitterPx = _autoJitter.Value;
         _settings.AutoDoubleClick = _autoClickType.SelectedIndex == 1;
+        _autoClicker.ResetCount();
+        RefreshClickPlan();
         ScheduleSettingsSave();
         RefreshShell();
     }
@@ -640,7 +640,7 @@ internal sealed partial class MainForm
             _cts.Token.ThrowIfCancellationRequested();
 
             _autoClicker.ResetCount();
-            _autoPulse.Count = 0;
+            RefreshClickPlan();
             SetState(RunState.AutoClicking);
             _operationTask = _autoClicker.RunAsync(options, null, _cts.Token);
             await _operationTask;
@@ -724,6 +724,28 @@ internal sealed partial class MainForm
         }
     }
 
+    private async Task PickPositionAsync()
+    {
+        if (_state != RunState.Idle) return;
+        using var cancel = new CancellationTokenSource();
+        _cts = cancel;
+        SetState(RunState.Preparing);
+        bool picked;
+        try
+        {
+            picked = await CountdownOverlay.RunAsync(this, 3,
+                L.T("将鼠标移到目标位置", "Move to your target"), Theme.Blue, cancel.Token);
+        }
+        finally
+        {
+            _cts = null;
+            if (!_closing) SetState(RunState.Idle);
+        }
+        if (_closing) return;
+        if (picked && !cancel.IsCancellationRequested) CaptureCursorPosition(switchToAuto: false);
+        else ShowToast(L.T("已取消取坐标", "Position capture cancelled"));
+    }
+
     private void CaptureCursorPosition(bool switchToAuto)
     {
         if (_state != RunState.Idle)
@@ -740,9 +762,7 @@ internal sealed partial class MainForm
         _suppressUi = false;
 
         _settings.AutoUseCurrentPosition = false;
-        _settings.AutoX = _autoX.Value;
-        _settings.AutoY = _autoY.Value;
-        ScheduleSettingsSave();
+        AutoSettingChanged();
         UpdateCoordinateControls();
 
         if (switchToAuto)

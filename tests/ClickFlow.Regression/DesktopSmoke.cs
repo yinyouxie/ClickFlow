@@ -54,10 +54,20 @@ internal static class DesktopSmoke
                 ((RecordingCard)history.Controls[0]).Entry.FileName == entries[^1].FileName,
                 "Search must display just the matching recording.");
             VerifyMacroLayout(form);
+            var row = (RecordingCard)history.Controls[0];
+            row.AccessibilityObject.DoDefaultAction();
+            Require(row.IsExpanded && row.IsSelected &&
+                    row.AccessibilityObject.State.HasFlag(AccessibleStates.Expanded) &&
+                    Field<Label>(form, "_playTarget").Text == row.Entry.Name,
+                "A keyboard-accessible recording must expose the selection and playback target.");
+            row.AccessibilityObject.DoDefaultAction();
+            Require(!row.IsExpanded, "Details can be collapsed without the mouse.");
             search.Text = "no matching recording";
             Require(Field<Label>(form, "_historyEmpty").Visible && !history.Visible,
                 "A query with no results must show the empty state.");
-            search.Clear();
+            Field<FlatButton>(form, "_clearSearch").AccessibilityObject.DoDefaultAction();
+            Require(search.TextLength == 0 && history.Controls.Count == 24 && search.Focused,
+                "Clearing the query must restore the history and keep focus on search.");
             Call(form, "NavigateHistory", 4);
             Require(history.Controls.Count == 4, "The last page should contain the remaining four recordings.");
             Call(form, "NavigateHistory", -4);
@@ -100,6 +110,11 @@ internal static class DesktopSmoke
                 "Section backgrounds and active tab text must update together in a light theme.");
             nav.SelectedIndex = 1;
             VerifyAutoLayout(form);
+            var counter = Field<AutoPulseView>(form, "_autoPulse");
+            Field<NumberStepper>(form, "_autoCount").Value = 17;
+            Field<NumberStepper>(form, "_autoInterval").Value = 310;
+            Require(counter.AccessibleName!.Contains("17") && counter.AccessibleName.Contains("310"),
+                "The plan must report the active count and interval without starting a click.");
             var fjord = Theme.Resolve("fjord", 0);
             Call(form, "ApplyTheme", fjord);
             VerifyAutoLayout(form);

@@ -435,7 +435,7 @@ internal sealed partial class MainForm
 
         _captureButton = new FlatButton
         {
-            Text = L.T("拾取屏幕坐标", "Pick a point"),
+            Text = L.T("3 秒后拾取坐标", "Pick after 3 seconds"),
             Icon = Glyph.Crosshair,
             Style = FlatButtonStyle.Tint,
             AccentColor = Theme.Blue,

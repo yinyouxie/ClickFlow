@@ -388,10 +388,6 @@ internal sealed partial class MainForm : Form
                 _recordCard.PulsePhase = _pulse;
             }
 
-            if (_state == RunState.AutoClicking && _mode == AppMode.Auto)
-            {
-                _autoPulse.PulsePhase = _pulse;
-            }
             RefreshShell();
         }
 
@@ -485,28 +481,20 @@ internal sealed partial class MainForm : Form
         _statusPill.DotColor = dot;
         _statusPill.Pulse = pulse;
 
-        _autoPulse.Count = _autoClicker.Count;
-        _autoPulse.Running = _state == RunState.AutoClicking;
-        _autoPulse.Status = _state == RunState.AutoClicking
-            ? L.T("正在连点", "Clicking")
-            : _autoClicker.Count > 0
-                ? L.T("已停止", "Stopped")
-                : L.T("准备就绪", "Ready");
-        var doubleClick = _autoClickType.SelectedIndex == 1;
-        var interval = doubleClick ? AutoClicker.DoubleClickTiming(_autoInterval.Value).GroupInterval : _autoInterval.Value;
-        _autoPulse.IsDoubleClickMode = doubleClick;
-        _autoPulse.Detail = _state == RunState.AutoClicking || doubleClick
-            ? doubleClick
-                ? L.T($"每 {interval} ms 双击一组 · {StopKeyLabel} 停止", $"Double click every {interval} ms · {StopKeyLabel} stops")
-                : L.T($"每 {interval} ms 点击一次 · {StopKeyLabel} 停止", $"Click every {interval} ms · {StopKeyLabel} stops")
-            : L.T($"按 {AutoKeyLabel} 开始连点，{StopKeyLabel} 随时停止", $"Press {AutoKeyLabel} to start; {StopKeyLabel} stops");
-        _autoPulse.PositionText = _autoPositionSeg.SelectedIndex == 0
-            ? L.T("当前位置 · 跟随鼠标", "Current position · follow cursor")
-            : L.T(
-                $"固定坐标 · ({_autoX.Value}, {_autoY.Value})",
-                $"Fixed position · ({_autoX.Value}, {_autoY.Value})");
+        _autoPulse.SetProgress(_autoClicker.Count, _state == RunState.AutoClicking);
         UpdateHud(hudText, dot, hudProgress);
         UpdateFooter();
+    }
+
+    private void RefreshClickPlan()
+    {
+        var pairs = _autoClickType.SelectedIndex == 1;
+        var interval = pairs ? AutoClicker.DoubleClickTiming(_autoInterval.Value).GroupInterval : _autoInterval.Value;
+        var position = _autoPositionSeg.SelectedIndex == 0
+            ? L.T("跟随鼠标", "Follow cursor") : $"({_autoX.Value}, {_autoY.Value})";
+        _autoPulse.SetPlan(_autoCount.Value, interval, position,
+            KeyNames.MouseName((MouseButtonKind)_autoButtonSeg.SelectedIndex), pairs);
+        _toolTip.SetToolTip(_autoPulse, _autoPulse.AccessibleName);
     }
 
     private void UpdateHud(string text, Color dot, double? progress)
@@ -695,6 +683,7 @@ internal sealed partial class MainForm : Form
         _autoCount.Value = Math.Clamp(_settings.AutoCount, _autoCount.Min, _autoCount.Max);
         _autoJitter.Value = Math.Clamp(_settings.AutoJitterPx, _autoJitter.Min, _autoJitter.Max);
         _autoClickType.SelectedIndex = _settings.AutoDoubleClick ? 1 : 0;
+        RefreshClickPlan();
     }
 
     private void CollectSettings()

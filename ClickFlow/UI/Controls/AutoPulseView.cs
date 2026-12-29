@@ -2,189 +2,128 @@ using System.Drawing.Drawing2D;
 
 namespace ClickFlow.UI.Controls;
 
-internal class AutoPulseView : Control
+/// <summary>Shows the effective plan and the completed number of clicks (or pairs).</summary>
+internal sealed class AutoPulseView : Control
 {
     private long _count;
-    private string _countText = "0";
+    private int _limit;
     private bool _running;
-    private float _pulsePhase;
-    private string _status = L.T("准备就绪", "Ready");
-    private string _detail = L.T("按 F4 开始连点，F3 随时停止", "F4 starts; F3 stops");
-    private string _position = L.T("当前位置", "Current position");
-    private bool _doubleClick;
-
-    public bool IsDoubleClickMode
-    {
-        get => _doubleClick;
-        set
-        {
-            if (_doubleClick == value) return;
-            _doubleClick = value;
-            Invalidate();
-        }
-    }
-
-    public long Count
-    {
-        get => _count;
-        set
-        {
-            if (_count == value) return;
-            _count = value;
-            _countText = value.ToString("N0");
-            Invalidate();
-        }
-    }
-
-    public bool Running
-    {
-        get => _running;
-        set
-        {
-            if (_running == value) return;
-            _running = value;
-            Invalidate();
-        }
-    }
-
-    public float PulsePhase
-    {
-        get => _pulsePhase;
-        set
-        {
-            if (Math.Abs(_pulsePhase - value) < 0.0005f) return;
-            _pulsePhase = value;
-            Invalidate();
-        }
-    }
-
-    public string Status
-    {
-        get => _status;
-        set
-        {
-            if (_status == value) return;
-            _status = value ?? string.Empty;
-            Invalidate();
-        }
-    }
-
-    public string Detail
-    {
-        get => _detail;
-        set
-        {
-            if (_detail == value) return;
-            _detail = value ?? string.Empty;
-            Invalidate();
-        }
-    }
-
-    public string PositionText
-    {
-        get => _position;
-        set
-        {
-            if (_position == value) return;
-            _position = value ?? string.Empty;
-            Invalidate();
-        }
-    }
+    private string _unit = "";
+    private string _interval = "";
+    private string _position = "";
+    private string _button = "";
+    private string _status = "";
+    private string _progress = "";
+    private string _countText = "0";
 
     public AutoPulseView()
     {
-        SetStyle(
-            ControlStyles.AllPaintingInWmPaint |
-            ControlStyles.OptimizedDoubleBuffer |
-            ControlStyles.UserPaint |
-            ControlStyles.SupportsTransparentBackColor |
-            ControlStyles.ResizeRedraw,
-            true);
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
         BackColor = Color.Transparent;
+        TabStop = false;
+        AccessibleRole = AccessibleRole.StaticText;
+    }
+
+    public void SetPlan(int limit, int intervalMs, string position, string button, bool pairs)
+    {
+        _limit = limit;
+        _unit = pairs ? L.T("组双击", "pairs") : L.T("次点击", "clicks");
+        _interval = $"{intervalMs:N0} ms";
+        _position = position;
+        _button = button + (pairs ? L.T(" · 双击", " · Double") : L.T(" · 单击", " · Single"));
+        UpdateText();
+    }
+
+    public void SetProgress(long count, bool running)
+    {
+        if (_count == count && _running == running) return;
+        _count = count;
+        _running = running;
+        UpdateText();
+    }
+
+    private void UpdateText()
+    {
+        _countText = _count.ToString("N0");
+        _status = _running ? L.T("正在连点", "Clicking")
+            : _count == 0 ? L.T("准备就绪", "Ready")
+            : _count == _limit ? L.T("已完成", "Complete") : L.T("已停止", "Stopped");
+        _progress = _limit > 0 ? L.T($"共 {_limit:N0} {_unit}", $"of {_limit:N0} {_unit}")
+            : L.T($"{_unit} · 不限次数", $"{_unit} · unlimited");
+        AccessibleName = $"{_status} · {_countText} {_progress} · {_button} · {_position} · {_interval}";
+        Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Width <= 0 || Height <= 0) return;
+        int D(int value) => LogicalToDeviceUnits(value);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
         var accent = _running ? Theme.Green : Theme.Blue;
-        var pad = LogicalToDeviceUnits(12);
-        var statusHeight = LogicalToDeviceUnits(24);
-        var detailHeight = LogicalToDeviceUnits(20);
-        var positionHeight = LogicalToDeviceUnits(24);
-        var gap = LogicalToDeviceUnits(6);
-        var textHeight = statusHeight + detailHeight + positionHeight + 2 * gap;
-        var diameter = Math.Min(LogicalToDeviceUnits(272), Math.Min(Width - pad * 2, Height - textHeight - pad * 2));
-        if (diameter <= 0)
+        var compact = Height < D(300);
+        var planHeight = D(compact ? 64 : 86);
+        var available = Height - planHeight - D(12);
+        var diameter = Math.Min(D(242), Math.Min(Width - D(80), available - D(16)));
+        var center = Math.Max(0, available / 2);
+        var radius = Math.Max(0, diameter / 2);
+        var cx = Width / 2;
+        var useRing = diameter >= D(178);
+
+        if (useRing)
         {
-            return;
+            var ring = new Rectangle(cx - radius, center - radius, radius * 2, radius * 2);
+            using var track = new Pen(Theme.Blend(Theme.Surface, accent, .16), D(7));
+            using var progress = new Pen(accent, D(7)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawEllipse(track, ring);
+            if (_limit > 0 && _count > 0)
+                g.DrawArc(progress, ring, -90, (float)Math.Min(360d, _count * 360d / _limit));
+            else if (_running)
+                g.DrawArc(progress, ring, -90, 360);
         }
 
-        var top = Math.Max(0, (Height - diameter - textHeight) / 2);
-        var centerX = Width / 2f;
-        var outerRadius = diameter / 2f;
-        var centerY = top + outerRadius;
-        var baseRadius = outerRadius * 0.69f;
+        var span = useRing ? diameter - D(30) : Width - D(8);
+        var valueHeight = D(compact ? 40 : 58);
+        var statusHeight = D(24);
+        var valueSize = TextRenderer.MeasureText(g, _countText, Theme.Display, Size.Empty, TextFormatFlags.NoPadding);
+        var scale = Math.Min(span / (float)Math.Max(1, valueSize.Width), valueHeight / (float)Math.Max(1, valueSize.Height));
+        using var smaller = scale < 1 ? new Font(Theme.Display.FontFamily,
+            Math.Max(6f, Theme.Display.Size * scale), Theme.Display.Style, GraphicsUnit.Point) : null;
 
-        for (var i = 2; i >= 0; i--)
+        if (available >= D(92))
         {
-            var radius = outerRadius * (0.82f + i * 0.09f);
-            using var pen = new Pen(Theme.Alpha(accent, i == 0 ? 22 : 10), 1f);
-            e.Graphics.DrawEllipse(pen, centerX - radius, centerY - radius, radius * 2, radius * 2);
+            Draw(_status, Theme.BodyBold, accent, cx - span / 2, center - valueHeight / 2 - statusHeight, span, statusHeight);
+            Draw(_countText, smaller ?? Theme.Display, Theme.Text, cx - span / 2, center - valueHeight / 2, span, valueHeight);
+            Draw(_progress, Theme.BodySmall, Theme.Muted, cx - span / 2, center + valueHeight / 2, span, statusHeight);
+        }
+        else
+        {
+            Draw($"{_countText}  {_progress}", Theme.LabelBold, Theme.Text, 0, 0, Width, Math.Max(0, available));
         }
 
-        if (_running)
+        var top = Height - planHeight;
+        using var line = new Pen(Theme.Border);
+        g.DrawLine(line, 0, top, Width, top);
+        var col = Width / 3;
+        Metric(0, L.T("点击方式", "Action"), _button);
+        Metric(1, L.T("实际间隔", "Interval"), _interval);
+        Metric(2, L.T("点击位置", "Position"), _position);
+
+        void Metric(int index, string label, string value)
         {
-            var phase = Math.Clamp(_pulsePhase, 0f, 1f);
-            var radius = baseRadius + phase * (outerRadius - baseRadius);
-            using var pen = new Pen(Theme.Alpha(accent, (int)(70 * (1 - phase))), 1.6f);
-            e.Graphics.DrawEllipse(pen, centerX - radius, centerY - radius, radius * 2, radius * 2);
+            var x = index * col;
+            if (index != 0) g.DrawLine(line, x, top + D(15), x, Height - D(15));
+            Draw(label, Theme.BodySmall, Theme.Muted, x, top + planHeight / 2 - D(22), col, D(20));
+            Draw(value, Width < D(485) ? Theme.BodySmall : Theme.BodyBold, Theme.Text, x,
+                top + planHeight / 2, col, D(24));
         }
 
-        var circle = new RectangleF(centerX - baseRadius, centerY - baseRadius, baseRadius * 2, baseRadius * 2);
-        using (var brush = new SolidBrush(Theme.Alpha(accent, _running ? 24 : 16)))
+        void Draw(string value, Font font, Color color, int x, int y, int width, int height)
         {
-            e.Graphics.FillEllipse(brush, circle);
+            TextRenderer.DrawText(g, value, font, new Rectangle(x, y, width, height), color,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
-
-        using (var pen = new Pen(Theme.Alpha(accent, _running ? 88 : 52), 1.3f))
-        {
-            e.Graphics.DrawEllipse(pen, circle);
-        }
-
-        const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-        var countBounds = new Rectangle(
-            (int)(centerX - baseRadius * 0.84f), (int)(centerY - baseRadius * 0.60f),
-            Math.Max(1, (int)(baseRadius * 1.68f)), Math.Max(1, (int)(baseRadius * 0.90f)));
-        var countSize = TextRenderer.MeasureText(e.Graphics, _countText, Theme.Display, Size.Empty, center);
-        var fontRatio = Math.Min(countBounds.Width / (float)Math.Max(1, countSize.Width),
-            countBounds.Height / (float)Math.Max(1, countSize.Height));
-        using var smaller = fontRatio < 1
-            ? new Font(Theme.Display.FontFamily, Math.Max(6f, Theme.Display.Size * fontRatio),
-                Theme.Display.Style, GraphicsUnit.Point)
-            : null;
-        TextRenderer.DrawText(e.Graphics, _countText, smaller ?? Theme.Display, countBounds, Theme.Text, center);
-
-        var unitBounds = new Rectangle((int)circle.Left, (int)(centerY + baseRadius * 0.30f),
-            Math.Max(1, (int)circle.Width), detailHeight);
-        var unit = _doubleClick ? L.T("组双击", "pairs") : L.T("次点击", "clicks");
-        TextRenderer.DrawText(e.Graphics, unit, Theme.Body, unitBounds, Theme.Muted, center);
-
-        var textWidth = Width - 2 * pad;
-        var statusY = top + diameter + gap;
-        TextRenderer.DrawText(e.Graphics, _status, Theme.Heading,
-            new Rectangle(pad, statusY, textWidth, statusHeight),
-            _running ? Theme.Green : Theme.Text, center | TextFormatFlags.EndEllipsis);
-        TextRenderer.DrawText(e.Graphics, _detail, Theme.BodySmall,
-            new Rectangle(pad, statusY + statusHeight, textWidth, detailHeight),
-            Theme.Muted, center | TextFormatFlags.EndEllipsis);
-
-        var pillWidth = Math.Min(textWidth, LogicalToDeviceUnits(250));
-        var positionRect = new Rectangle((Width - pillWidth) / 2,
-            statusY + statusHeight + detailHeight + gap, pillWidth, positionHeight);
-        Theme.FillRounded(e.Graphics, positionRect, LogicalToDeviceUnits(8), Theme.Alpha(Theme.SurfaceHover, 105));
-        Theme.DrawRounded(e.Graphics, positionRect, LogicalToDeviceUnits(8), Theme.BorderSoft);
-        TextRenderer.DrawText(e.Graphics, _position, Theme.BodySmall, positionRect, Theme.Muted,
-            center | TextFormatFlags.EndEllipsis);
     }
 }
