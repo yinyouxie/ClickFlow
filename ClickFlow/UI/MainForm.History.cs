@@ -66,7 +66,7 @@ internal sealed partial class MainForm
     }
 
     private static bool MatchesHistory(RecordingEntry entry, string query) =>
-        entry.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+        entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
 
     private void FilterHistory()
     {
