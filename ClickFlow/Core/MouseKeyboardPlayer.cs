@@ -1,19 +1,19 @@
-using System.Diagnostics;
+using System.ComponentModel;
 using System.Drawing;
-using System.Threading;
 using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
-internal sealed class MouseKeyboardPlayer
+internal sealed class MouseKeyboardPlayer(IInputSink? input = null)
 {
-    private readonly object _gate = new();
+    private readonly IInputSink _input = input ?? InputInjector.Instance;
+    // Only the playback thread mutates held inputs. The hook reads _pointerDown.
     private readonly Dictionary<int, HeldKey> _heldKeys = new();
     private readonly HashSet<MouseButtonKind> _heldButtons = new();
-    private volatile bool _playing;
+    private int _playing;
     private volatile bool _pointerDown;
 
-    public bool IsPlaying => _playing;
+    public bool IsPlaying => Volatile.Read(ref _playing) != 0;
 
     public bool IsPointerDown => _pointerDown;
 
@@ -43,15 +43,18 @@ internal sealed class MouseKeyboardPlayer
             return;
         }
 
-        _playing = true;
+        if (Interlocked.Exchange(ref _playing, 1) != 0)
+            throw new InvalidOperationException(L.T("回放正在运行。", "Playback is already running."));
         var speed = Math.Clamp(options.Speed, 0.1, 10.0);
         var loops = Math.Clamp(options.Loops, 1, 9999);
-        var original = InputInjector.GetCursorPosition();
+        Point? original = null;
         var eventCount = document.Events.Count;
-        NativeMethods.TimeBeginPeriod(1);
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (options.RestoreCursor) original = _input.GetCursorPosition();
+            using var clock = new OperationTiming();
             var binding = document.TargetWindow;
             for (var loop = 1; loop <= loops; loop++)
             {
@@ -59,9 +62,9 @@ internal sealed class MouseKeyboardPlayer
                 nint targetWindow = 0;
                 if (binding != null && document.Events[0].Kind != MacroEventKind.WaitForWindow)
                 {
-                    targetWindow = loop == 1 && initialWindow != 0 ? initialWindow : WindowPlayback.Resolve(binding);
+                    targetWindow = loop == 1 && initialWindow != 0 ? initialWindow : WindowPlayback.Resolve(binding, cancellationToken);
                 }
-                var clock = Stopwatch.StartNew();
+                clock.Restart();
                 var lastReport = -1000L;
                 var waitedMs = 0L;
                 nint awaitedWindow = 0;
@@ -72,7 +75,7 @@ internal sealed class MouseKeyboardPlayer
                     cancellationToken.ThrowIfCancellationRequested();
                     var evt = document.Events[i];
                     var target = (long)Math.Round(evt.T / speed) + waitedMs;
-                    WaitUntil(clock, target, cancellationToken);
+                    clock.WaitUntil(target, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
@@ -101,10 +104,11 @@ internal sealed class MouseKeyboardPlayer
                             var point = useRelative
                                 ? WindowPlayback.ValidateEvent(targetWindow, binding!, evt)
                                 : awaitedWindow != 0 ? WindowPlayback.ValidateForegroundPoint(awaitedWindow, evt) : null;
-                            Inject(evt, point);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            Inject(evt, point, cancellationToken);
                         }
                     }
-                    catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OverflowException)
+                    catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or OverflowException or Win32Exception)
                     {
                         var step = new MacroEditing(document).GetSteps().FindIndex(item => item.Last >= i) + 1;
                         throw new InvalidOperationException(L.T(
@@ -113,8 +117,7 @@ internal sealed class MouseKeyboardPlayer
                     }
 
                     var now = clock.ElapsedMilliseconds;
-                    if (progress != null &&
-                        (i == eventCount - 1 || now - lastReport >= 90))
+                    if (progress != null && i != eventCount - 1 && now - lastReport >= 90)
                     {
                         lastReport = now;
                         var fraction = (loop - 1 + (i + 1.0) / eventCount) / loops;
@@ -139,7 +142,7 @@ internal sealed class MouseKeyboardPlayer
 
                 if (loop < loops)
                 {
-                    WaitUntil(Stopwatch.StartNew(), options.LoopGapMs, cancellationToken);
+                    clock.WaitUntil(clock.ElapsedMilliseconds + options.LoopGapMs, cancellationToken);
                 }
             }
         }
@@ -149,160 +152,89 @@ internal sealed class MouseKeyboardPlayer
             {
                 ReleaseHeld();
             }
-            catch
+            finally
             {
-                // Never mask cancellation with a failed safety release.
-            }
-
-            if (options.RestoreCursor)
-            {
-                try
+                if (original is { } point)
                 {
-                    InputInjector.MoveTo(original.X, original.Y);
+                    try
+                    {
+                        _input.MoveTo(point.X, point.Y);
+                    }
+                    catch
+                    {
+                        // A removed display or locked desktop may prevent restoration.
+                    }
                 }
-                catch
-                {
-                    // Cursor restoration is best effort.
-                }
+                Volatile.Write(ref _playing, 0);
             }
-
-            NativeMethods.TimeEndPeriod(1);
-            _playing = false;
         }
     }
 
-    private void Inject(MacroEvent evt, Point? position)
+    private void Inject(MacroEvent evt, Point? position, CancellationToken token)
     {
         var x = position?.X ?? evt.X;
         var y = position?.Y ?? evt.Y;
+        if (evt.IsPointer && evt.Kind != MacroEventKind.Move)
+        {
+            var current = _input.GetCursorPosition();
+            if (current.X != x || current.Y != y) _input.MoveTo(x, y);
+            token.ThrowIfCancellationRequested();
+        }
+
         switch (evt.Kind)
         {
             case MacroEventKind.Move:
-                InputInjector.MoveTo(x, y);
+                _input.MoveTo(x, y);
                 break;
             case MacroEventKind.Down:
-                MoveToIfNeeded(x, y);
-                InputInjector.MouseButton((MouseButtonKind)evt.Data, true);
+                _input.MouseButton(evt.Button, true);
+                _heldButtons.Add(evt.Button);
                 _pointerDown = true;
-                lock (_gate)
-                {
-                    _heldButtons.Add((MouseButtonKind)evt.Data);
-                }
-
                 break;
             case MacroEventKind.Up:
-                MoveToIfNeeded(x, y);
-                InputInjector.MouseButton((MouseButtonKind)evt.Data, false);
-                if (_heldButtons.Count == 0)
-                {
-                    _pointerDown = false;
-                }
-
-                lock (_gate)
-                {
-                    _heldButtons.Remove((MouseButtonKind)evt.Data);
-                    _pointerDown = _heldButtons.Count > 0;
-                }
-
+                _input.MouseButton(evt.Button, false);
+                _heldButtons.Remove(evt.Button);
+                _pointerDown = _heldButtons.Count > 0;
                 break;
             case MacroEventKind.Wheel:
-                MoveToIfNeeded(x, y);
-                InputInjector.Wheel(evt.Data, evt.Horizontal);
+                _input.Wheel(evt.Data, evt.Horizontal);
                 break;
             case MacroEventKind.KeyDown:
-                InputInjector.Key(evt.Data, evt.Scan, evt.Extended, true);
-                lock (_gate)
-                {
-                    _heldKeys[evt.Data] = new HeldKey(evt.Scan, evt.Extended);
-                }
-
+                _input.Key(evt.Data, evt.Scan, evt.Extended, true);
+                _heldKeys[evt.Data] = new HeldKey(evt.Scan, evt.Extended);
                 break;
             case MacroEventKind.KeyUp:
-                InputInjector.Key(evt.Data, evt.Scan, evt.Extended, false);
-                lock (_gate)
-                {
-                    _heldKeys.Remove(evt.Data);
-                }
-
+                _input.Key(evt.Data, evt.Scan, evt.Extended, false);
+                _heldKeys.Remove(evt.Data);
                 break;
-        }
-    }
-
-    private static void MoveToIfNeeded(int x, int y)
-    {
-        var current = InputInjector.GetCursorPosition();
-        if (current.X != x || current.Y != y)
-        {
-            InputInjector.MoveTo(x, y);
         }
     }
 
     private void ReleaseHeld()
     {
-        List<MouseButtonKind> buttons;
-        List<KeyValuePair<int, HeldKey>> keys;
-        lock (_gate)
+        Exception? failure = null;
+        foreach (var button in _heldButtons)
         {
-            buttons = _heldButtons.ToList();
-            keys = _heldKeys.ToList();
-            _heldButtons.Clear();
-            _heldKeys.Clear();
-            _pointerDown = false;
+            try { _input.MouseButton(button, false); }
+            catch (Exception ex) { failure ??= ex; }
         }
 
-        foreach (var button in buttons)
+        foreach (var (key, held) in _heldKeys)
         {
-            try
-            {
-                InputInjector.MouseButton(button, false);
-            }
-            catch
-            {
-                // Best effort.
-            }
+            try { _input.Key(key, held.Scan, held.Extended, false); }
+            catch (Exception ex) { failure ??= ex; }
         }
 
-        foreach (var key in keys)
+        _heldButtons.Clear();
+        _heldKeys.Clear();
+        _pointerDown = false;
+        if (failure != null)
         {
-            try
-            {
-                InputInjector.Key(key.Key, key.Value.Scan, key.Value.Extended, false);
-            }
-            catch
-            {
-                // Best effort.
-            }
+            throw new InvalidOperationException(L.T(
+                "未能释放所有模拟按键。请检查并手动松开鼠标和键盘。",
+                "Some simulated inputs could not be released. Check and release your mouse buttons and keys."), failure);
         }
     }
 
     private readonly record struct HeldKey(int Scan, bool Extended);
-
-    private static void WaitUntil(
-        Stopwatch clock,
-        long targetMs,
-        CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var remaining = targetMs - clock.ElapsedMilliseconds;
-            if (remaining <= 0)
-            {
-                return;
-            }
-
-            if (remaining > 18)
-            {
-                Thread.Sleep((int)Math.Min(remaining - 8, 12));
-            }
-            else if (remaining > 2)
-            {
-                Thread.Sleep(1);
-            }
-            else
-            {
-                Thread.SpinWait(80);
-            }
-        }
-    }
 }

@@ -1,23 +1,47 @@
 using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
+using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
-internal static class InputInjector
+internal interface IInputSink
 {
-    public static Point GetCursorPosition()
+    Point GetCursorPosition();
+    bool IsOnScreen(Point point);
+    void MoveTo(int x, int y);
+    void MouseButton(MouseButtonKind button, bool down);
+    void Wheel(int delta, bool horizontal);
+    void Key(int virtualKey, int scanCode, bool extended, bool down);
+}
+
+internal sealed class InputInjector : IInputSink
+{
+    public static readonly InputInjector Instance = new();
+    private static readonly int InputSize = Marshal.SizeOf<NativeMethods.INPUT>();
+
+    public bool IsOnScreen(Point point) =>
+        NativeMethods.MonitorFromPoint(new NativeMethods.POINT(point.X, point.Y), 0) != 0;
+
+    public Point GetCursorPosition()
     {
         if (NativeMethods.GetCursorPos(out var p))
         {
             return new Point(p.X, p.Y);
         }
 
-        return Point.Empty;
+        throw new Win32Exception(Marshal.GetLastWin32Error(), L.T(
+            "无法读取鼠标位置，操作已停止。", "Cannot read the cursor position. The operation stopped."));
     }
 
-    public static void MoveTo(int x, int y)
+    public void MoveTo(int x, int y)
     {
+        if (!IsOnScreen(new Point(x, y)))
+        {
+            throw new InvalidOperationException(L.T(
+                $"目标坐标 ({x}, {y}) 不在当前显示器范围内。", $"Target ({x}, {y}) is outside the current displays."));
+        }
+
         var vx = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
         var vy = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
         var vw = Math.Max(1, NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN));
@@ -32,7 +56,7 @@ internal static class InputInjector
             NativeMethods.MOUSEEVENTF_VIRTUALDESK);
     }
 
-    public static void MouseButton(MouseButtonKind button, bool down)
+    public void MouseButton(MouseButtonKind button, bool down)
     {
         var (flag, data) = button switch
         {
@@ -57,13 +81,13 @@ internal static class InputInjector
         SendMouse(0, 0, data, flag);
     }
 
-    public static void Wheel(int delta, bool horizontal)
+    public void Wheel(int delta, bool horizontal)
     {
         SendMouse(0, 0, unchecked((uint)delta),
             horizontal ? NativeMethods.MOUSEEVENTF_HWHEEL : NativeMethods.MOUSEEVENTF_WHEEL);
     }
 
-    public static void Key(int virtualKey, int scanCode, bool extended, bool down)
+    public void Key(int virtualKey, int scanCode, bool extended, bool down)
     {
         var useScan = scanCode > 0;
         var flags = useScan ? NativeMethods.KEYEVENTF_SCANCODE : 0u;
@@ -93,7 +117,7 @@ internal static class InputInjector
             }
         };
 
-        Send(inputs: new[] { input });
+        Send(in input);
     }
 
     private static void SendMouse(int dx, int dy, uint data, uint flags)
@@ -115,19 +139,18 @@ internal static class InputInjector
             }
         };
 
-        Send(inputs: new[] { input });
+        Send(in input);
     }
 
-    private static void Send(NativeMethods.INPUT[] inputs)
+    private static void Send(in NativeMethods.INPUT input)
     {
-        var size = Marshal.SizeOf<NativeMethods.INPUT>();
-        var sent = NativeMethods.SendInput((uint)inputs.Length, inputs, size);
-        if (sent != inputs.Length)
+        if (NativeMethods.SendInput(1, in input, InputSize) != 1)
         {
             var error = Marshal.GetLastWin32Error();
             throw new Win32Exception(
                 error,
-                "系统拒绝了模拟输入。请确认没有处于锁屏、UAC 安全桌面或更高权限窗口的前台。");
+                L.T("系统拒绝了模拟输入。请检查是否锁屏、处于安全桌面，或目标窗口权限更高。",
+                    "Windows rejected the input. Check for a locked screen, secure desktop or elevated target window."));
         }
     }
 }

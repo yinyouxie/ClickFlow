@@ -123,6 +123,7 @@ try
     CheckPreferences(settings);
     CheckUpdatePackage(root.FullName);
     CheckTimeline(originalFile);
+    InputSafety.Check();
 
     var events = new List<MacroEvent>(200_000);
     for (var i = 0; i < 100_000; i++)

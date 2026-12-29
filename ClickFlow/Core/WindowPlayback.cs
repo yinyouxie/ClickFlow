@@ -11,7 +11,7 @@ internal static class WindowPlayback
     public static WindowBinding[] OpenWindows() =>
         Enumerate().Select(item => item.Binding).OrderBy(binding => binding.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
 
-    public static nint Resolve(WindowBinding binding)
+    public static nint Resolve(WindowBinding binding, CancellationToken token = default)
     {
         var matches = Enumerate().Where(item => Matches(binding, item.Binding)).ToArray();
         if (matches.Length != 1)
@@ -22,6 +22,7 @@ internal static class WindowPlayback
                     $"More than one window matches “{binding.Title}”. Leave one open and retry."));
         }
 
+        token.ThrowIfCancellationRequested();
         var target = matches[0].Handle;
         if (NativeMethods.GetForegroundWindow() != target)
         {
@@ -106,22 +107,18 @@ internal static class WindowPlayback
         do
         {
             token.ThrowIfCancellationRequested();
-            var window = NativeMethods.GetForegroundWindow();
-            if (MatchesTitle(window))
-            {
-                return window;
-            }
-
+            // Even the foreground title may be ambiguous, e.g. two unsaved documents.
             var candidates = new List<nint>(2);
             NativeMethods.EnumWindows((handle, _) =>
             {
                 if (MatchesTitle(handle)) candidates.Add(handle);
                 return candidates.Count < 2;
             }, 0);
+            token.ThrowIfCancellationRequested();
             if (candidates is [var match])
             {
-                NativeMethods.SetForegroundWindow(match);
-                if (NativeMethods.GetForegroundWindow() == match)
+                if (NativeMethods.GetForegroundWindow() != match) NativeMethods.SetForegroundWindow(match);
+                if (NativeMethods.GetForegroundWindow() == match && MatchesTitle(match))
                 {
                     return match;
                 }

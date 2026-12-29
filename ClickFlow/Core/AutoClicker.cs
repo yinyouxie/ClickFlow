@@ -1,16 +1,16 @@
-using System.Diagnostics;
 using System.Drawing;
-using System.Threading;
+using ClickFlow.UI;
 
 namespace ClickFlow.Core;
 
-internal sealed class AutoClicker
+internal sealed class AutoClicker(IInputSink? input = null)
 {
+    private readonly IInputSink _input = input ?? InputInjector.Instance;
     private long _count;
-    private volatile bool _running;
+    private int _running;
     private MouseButtonKind? _downButton;
 
-    public bool IsRunning => _running;
+    public bool IsRunning => Volatile.Read(ref _running) != 0;
 
     public long Count => Interlocked.Read(ref _count);
 
@@ -31,20 +31,27 @@ internal sealed class AutoClicker
         IProgress<long>? progress,
         CancellationToken cancellationToken)
     {
+        if (Interlocked.Exchange(ref _running, 1) != 0)
+            throw new InvalidOperationException(L.T("连点正在运行。", "Auto click is already running."));
         Interlocked.Exchange(ref _count, 0);
-        _running = true;
         var interval = Math.Clamp(options.IntervalMs, 10, 60_000);
         var total = Math.Max(0, options.ClickCount);
-        var random = new Random();
-        NativeMethods.TimeBeginPeriod(1);
+        var jitter = Math.Clamp(options.JitterPx, 0, 50);
 
         try
         {
-            using var tracker = options.UseCurrentPosition && options.JitterPx > 0
+            cancellationToken.ThrowIfCancellationRequested();
+            using var tracker = options.UseCurrentPosition && jitter > 0
                 ? new GlobalHookService(mouseOnly: true)
                 : null;
             var anchor = new Point(options.X, options.Y);
             var anchorLock = new object();
+            if (!options.UseCurrentPosition && !_input.IsOnScreen(anchor))
+            {
+                throw new InvalidOperationException(L.T(
+                    "固定坐标不在当前显示器范围内，请重新取坐标。",
+                    "The fixed point is outside your displays. Pick a new position."));
+            }
             if (tracker != null)
             {
                 tracker.Input += input =>
@@ -64,11 +71,11 @@ internal sealed class AutoClicker
 
                 lock (anchorLock)
                 {
-                    anchor = InputInjector.GetCursorPosition();
+                    anchor = _input.GetCursorPosition();
                 }
             }
 
-            var next = Stopwatch.StartNew();
+            using var next = new OperationTiming(interval < 100 || options.DoubleClick);
             var nextTick = 0L;
             var timing = options.DoubleClick ? DoubleClickTiming(interval) : (PairDelay: 0, GroupInterval: interval);
             interval = timing.GroupInterval;
@@ -80,7 +87,7 @@ internal sealed class AutoClicker
                 Point position;
                 if (options.UseCurrentPosition && tracker == null)
                 {
-                    position = InputInjector.GetCursorPosition();
+                    position = _input.GetCursorPosition();
                 }
                 else
                 {
@@ -90,26 +97,26 @@ internal sealed class AutoClicker
                     }
                 }
 
-                if (options.JitterPx > 0)
+                if (jitter > 0)
                 {
-                    position.Offset(
-                        random.Next(-options.JitterPx, options.JitterPx + 1),
-                        random.Next(-options.JitterPx, options.JitterPx + 1));
+                    var offset = new Point(position.X + Random.Shared.Next(-jitter, jitter + 1),
+                        position.Y + Random.Shared.Next(-jitter, jitter + 1));
+                    if (_input.IsOnScreen(offset)) position = offset;
                 }
 
-                if (!options.UseCurrentPosition || options.JitterPx > 0)
+                if (!options.UseCurrentPosition || jitter > 0)
                 {
-                    InputInjector.MoveTo(position.X, position.Y);
+                    _input.MoveTo(position.X, position.Y);
                 }
 
                 Click(options.Button, cancellationToken);
                 if (options.DoubleClick)
                 {
-                    cancellationToken.WaitHandle.WaitOne(timing.PairDelay);
+                    next.WaitUntil(next.ElapsedMilliseconds + timing.PairDelay, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (InputInjector.GetCursorPosition() != position)
+                    if (_input.GetCursorPosition() != position)
                     {
-                        InputInjector.MoveTo(position.X, position.Y);
+                        _input.MoveTo(position.X, position.Y);
                     }
                     Click(options.Button, cancellationToken);
                 }
@@ -125,50 +132,22 @@ internal sealed class AutoClicker
                 nextTick = options.DoubleClick
                     ? next.ElapsedMilliseconds + interval - timing.PairDelay
                     : nextTick + interval;
-                var remaining = nextTick - next.ElapsedMilliseconds;
-                while (remaining > 0)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (remaining > 12)
-                    {
-                        Thread.Sleep((int)Math.Min(remaining - 4, 8));
-                    }
-                    else if (remaining > 1)
-                    {
-                        Thread.Sleep(1);
-                    }
-                    else
-                    {
-                        Thread.SpinWait(50);
-                    }
-
-                    remaining = nextTick - next.ElapsedMilliseconds;
-                }
-
-                if (next.ElapsedMilliseconds - nextTick > interval * 4L)
-                {
-                    nextTick = next.ElapsedMilliseconds;
-                }
+                // Do not replay a burst of missed clicks after a scheduler stall.
+                if (nextTick < next.ElapsedMilliseconds) nextTick = next.ElapsedMilliseconds + interval;
+                next.WaitUntil(nextTick, cancellationToken);
             }
         }
         finally
         {
-            if (_downButton is { } down)
+            try
             {
-                try
-                {
-                    InputInjector.MouseButton(down, false);
-                }
-                catch
-                {
-                    // Best effort.
-                }
-
-                _downButton = null;
+                if (_downButton is { } down) _input.MouseButton(down, false);
             }
-
-            NativeMethods.TimeEndPeriod(1);
-            _running = false;
+            finally
+            {
+                _downButton = null;
+                Volatile.Write(ref _running, 0);
+            }
         }
     }
 
@@ -187,9 +166,9 @@ internal sealed class AutoClicker
     private void Click(MouseButtonKind button, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        _input.MouseButton(button, true);
         _downButton = button;
-        InputInjector.MouseButton(button, true);
-        InputInjector.MouseButton(button, false);
+        _input.MouseButton(button, false);
         _downButton = null;
     }
 }
